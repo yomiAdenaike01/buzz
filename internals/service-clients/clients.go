@@ -14,39 +14,42 @@ type ServiceClients struct {
 	Reddit       *RedditServiceClient
 	Notification *NotificationClient
 	Ai           *AIServiceClient
+	Embed        EmbedClient
 }
 
-func (s *ServiceClients) BuildChallengesFromPosts(store *store.Store) {
-	log.Println("[BuildChallengesFromPosts]: Loading challenges from file")
+func (s *ServiceClients) BuildChallenges(store *store.Store) {
+	log.Println("[BuildChallenges]: Loading challenges from file")
 	loaded := store.LoadRemoteChallengesFromFile()
 	if loaded {
 		return
 	}
-	log.Println("[BuildChallengesFromPosts] Starting to build challenges from reddit")
+	log.Println("[BuildChallenges] Starting to build challenges from reddit")
 	posts, err := s.Reddit.GetPopularSubredditPosts("AmItheAsshole", 5)
 	if err != nil {
-		log.Printf("[BuildChallengesFromPosts] Failed to load challenges err=%s", err.Error())
+		log.Printf("[BuildChallenges] Failed to load challenges err=%s", err.Error())
 		return
 	}
 
 	summaries, errors := s.Ai.SummarisePosts(posts)
 	for _, e := range errors {
-		log.Printf("[BuildChallengesFromPosts] Failed to summarise err=%s", e.Error())
+		log.Printf("[BuildChallenges] Failed to summarise err=%s", e.Error())
 	}
 	if len(errors) > 0 {
 		return
 	}
 	questions := make([]config.Question, 0, len(summaries))
 	for _, summary := range summaries {
-		questions = append(questions, config.Question{
-			Id:       uuid.NewString(),
-			Text:     summary.Text,
-			Category: "AITA",
+		questions = append(questions, config.NewQuestion(config.QuestionInput{
+			Id:           uuid.NewString(),
+			Text:         summary.Text,
+			Category:     "AITA",
+			QuestionType: config.QuestionTypeAITA,
+			MinPlayers:   config.DefaultMinPlayers,
 			Metadata: utils.MustJSON(map[string]string{
 				"Answer": strconv.FormatBool(summary.Result),
 				"Url":    summary.Url,
 			}),
-		})
+		}))
 	}
 
 	store.SaveFetchedChallenges(questions)
@@ -57,6 +60,7 @@ func New(config config.AppConfig, store *store.Store) *ServiceClients {
 		Reddit:       newRedditServiceClient(),
 		Ai:           newAIServiceClient(config, store),
 		Notification: newNotificationClient(),
+		Embed:        NewEmbed(config.OLLAMA_URL, config.EMBED_MODEL),
 	}
 	return clients
 }

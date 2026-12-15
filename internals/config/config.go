@@ -10,22 +10,14 @@ import (
 //go:embed questions_by_category.json
 var files embed.FS
 
-type Question struct {
-	Id       string `json:"id"`
-	Text     string `json:"text"`
-	Category string `json:"category"`
-	Metadata string `json:"metadata"`
-}
-
-func (q Question) CanVote() bool {
-	return q.Category == "Most Likely To"
-}
-
 type AppConfig struct {
 	CLOUD_FLARE_ACCOUNT_ID string
 	CLOUD_FLARE_AI_MODEL   string
 	CLOUD_FLARE_API_TOKEN  string
 	CONFIG_DIR             string
+	DATABASE_URL           string
+	OLLAMA_URL             string
+	EMBED_MODEL            string
 }
 
 func (a AppConfig) GetConfigFilePath(filename string) string {
@@ -51,7 +43,17 @@ func NewConfig() AppConfig {
 		CLOUD_FLARE_AI_MODEL:   os.Getenv("CT_AI_MODEL"),
 		CLOUD_FLARE_API_TOKEN:  os.Getenv("CT_API_TOKEN"),
 		CONFIG_DIR:             os.Getenv("CONFIG_DIR"),
+		DATABASE_URL:           os.Getenv("DATABASE_URL"),
+		OLLAMA_URL:             envOr("OLLAMA_URL", "http://localhost:55000"),
+		EMBED_MODEL:            envOr("EMBED_MODEL", "nomic-embed-text"),
 	}
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func LoadDeck() (*map[string][]Question, error) {
@@ -59,9 +61,16 @@ func LoadDeck() (*map[string][]Question, error) {
 	if err != nil {
 		return nil, err
 	}
-	var questionsByCat map[string][]Question
-	if err := json.Unmarshal(data, &questionsByCat); err != nil {
+	var inputsByCat map[string][]QuestionInput
+	if err := json.Unmarshal(data, &inputsByCat); err != nil {
 		return nil, err
+	}
+	questionsByCat := make(map[string][]Question, len(inputsByCat))
+	for category, inputs := range inputsByCat {
+		for i := range inputs {
+			inputs[i].Category = category
+		}
+		questionsByCat[category] = newQuestions(inputs)
 	}
 	return &questionsByCat, nil
 }

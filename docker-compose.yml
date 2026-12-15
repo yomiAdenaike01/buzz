@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: buzz_postgres
+    restart: unless-stopped
+    ports:
+      - 55432:5432 # 5432 is taken by Postgres.app on the host
+    environment:
+      POSTGRES_USER: buzz
+      POSTGRES_PASSWORD: buzz
+      POSTGRES_DB: buzz
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U buzz -d buzz"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  pgdata:

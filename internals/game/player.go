@@ -16,13 +16,13 @@ type PlayerDetails struct {
 	Id                string `json:"id"`
 	NotificationToken string `json:"-"`
 }
-type BaseCreatePlayerInput struct {
+type BaseNewPlayerInput struct {
 	Connection *websocket.Conn `json:"-"`
 	PlayerDetails
 }
-type CreatePlayerInput struct {
+type NewPlayerInput struct {
 	Out chan<- gameMessage `json:"-"`
-	BaseCreatePlayerInput
+	BaseNewPlayerInput
 }
 type Player struct {
 	Id         string             `json:"id"`
@@ -30,7 +30,7 @@ type Player struct {
 	MsgIn      chan gameMessage   `json:"-"`
 	MsgOut     chan<- gameMessage `json:"-"`
 	once       sync.Once          `json:"-"`
-	sw         sync.Mutex         `json:"-"`
+	sw         sync.RWMutex       `json:"-"`
 	Name       string             `json:"name"`
 	ticker     *time.Ticker       `json:"-"`
 }
@@ -41,13 +41,13 @@ const (
 	pongWait   = 3 * pingPeriod   // tolerate a couple missed pongs (≈90s)
 )
 
-func (p *Player) Consume(msg gameMessage) bool {
+func (p *Player) Send(msg gameMessage) bool {
 	timer := time.NewTimer(constants.MAX_EMIT_TIMEOUT)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
 		// might be slow consider dropping
-		log.Println("[Player.Consume]: Failed to send message in duration, dropping player")
+		log.Println("[Player.Send]: Failed to send message in duration, dropping player")
 		p.RemoveConnection()
 		return false
 	case p.MsgIn <- msg:
@@ -56,11 +56,12 @@ func (p *Player) Consume(msg gameMessage) bool {
 }
 
 func (p *Player) listen() {
+	p.sw.RLock()
 	c := p.connection
+	p.sw.RUnlock()
+
 	c.SetReadDeadline(time.Now().Add(pongWait))
 	c.SetPongHandler(func(appData string) error {
-		p.sw.Lock()
-		defer p.sw.Unlock()
 		return c.SetReadDeadline(time.Now().Add(pongWait))
 	})
 	for {
@@ -91,18 +92,18 @@ func (p *Player) listen() {
 
 func (p *Player) RemoveConnection() {
 	p.once.Do(func() {
+		p.sw.Lock()
 		log.Printf("Attempting to remove connection for participantId=%s", p.Id)
 		if p.ticker != nil {
 			p.ticker.Stop()
 			p.ticker = nil
 		}
-		p.sw.Lock()
 		c := p.connection
 		p.connection = nil
-		p.sw.Unlock()
 		if c == nil {
 			return
 		}
+		p.sw.Unlock()
 		msg := websocket.FormatCloseMessage(websocket.CloseNormalClosure, "Normal closure")
 		c.WriteControl(
 			websocket.CloseMessage,
@@ -116,7 +117,9 @@ func (p *Player) RemoveConnection() {
 
 func (p *Player) write() {
 	t := time.NewTicker(pingPeriod)
+	p.sw.Lock()
 	p.ticker = t
+	p.sw.Unlock()
 	defer func() {
 		t.Stop()
 		if p.connection != nil {
@@ -126,18 +129,22 @@ func (p *Player) write() {
 	for {
 		select {
 		case msg, ok := <-p.MsgIn:
+			p.sw.RLock()
 			c := p.connection
+			p.sw.RUnlock()
+
 			if !ok {
 				p.RemoveConnection()
+				return
+			}
+			if c == nil {
 				return
 			}
 			d, err := json.Marshal(msg)
 			if err != nil {
 				panic(err)
 			}
-			if c == nil {
-				return
-			}
+
 			err = c.WriteMessage(websocket.TextMessage, d)
 			if err != nil && !websocket.IsCloseError(err, websocket.CloseNormalClosure) {
 				// remove connection
@@ -145,10 +152,13 @@ func (p *Player) write() {
 				return
 			}
 		case <-t.C:
-			if p.connection == nil {
+			p.sw.RLock()
+			c := p.connection
+			p.sw.RUnlock()
+			if c == nil {
 				return
 			}
-			if err := p.connection.WriteControl(
+			if err := c.WriteControl(
 				websocket.PingMessage,
 				nil,
 				time.Now().Add(writeWait),
@@ -162,7 +172,7 @@ func (p *Player) write() {
 
 }
 
-func NewPlayer(input CreatePlayerInput) *Player {
+func NewPlayer(input NewPlayerInput) *Player {
 	if input.Id == "" {
 		input.Id = uuid.NewString()
 	}
@@ -172,7 +182,7 @@ func NewPlayer(input CreatePlayerInput) *Player {
 		MsgOut:     input.Out,
 		connection: input.Connection,
 		once:       sync.Once{},
-		sw:         sync.Mutex{},
+		sw:         sync.RWMutex{},
 		Name:       input.Name,
 	}
 	go p.listen()

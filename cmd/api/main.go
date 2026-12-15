@@ -21,7 +21,7 @@ import (
 
 func main() {
 	_, b, _, _ := runtime.Caller(0)
-	basePath := filepath.Join(filepath.Dir(b), "..") // adjust if this file is deep in /internals
+	basePath := filepath.Join(filepath.Dir(b), "..", "..") // adjust if this file is deep in /internals
 	envPath := filepath.Join(basePath, ".env")
 	err := godotenv.Load(envPath)
 	if err != nil {
@@ -32,14 +32,19 @@ func main() {
 	m := http.NewServeMux()
 	port := ":9080"
 
-	appStore := store.NewStore(appConfig)
+	appStore, err := store.NewStore(context.Background(), appConfig)
+	if err != nil {
+		log.Fatalf("Failed to set up store err=%v", err)
+	}
 	clients := serviceClients.New(appConfig, appStore)
 	gameService := services.NewGameService(appStore, clients)
-	go clients.BuildChallengesFromPosts(appStore)
-	h := handlers.NewHandlers(gameService)
+	deckService := services.NewDeckService(appStore.DeckStore, clients.Embed)
+	go clients.BuildChallenges(appStore)
+	h := handlers.NewHandlers(gameService, deckService)
 
 	m.HandleFunc("POST /create-game", h.HandleCreateGame)
 	m.HandleFunc("GET /connect", h.HandleConnectToGame)
+	m.HandleFunc("POST /deck", h.HandleCreateDeck)
 	m.HandleFunc("GET /prompts", h.HandleGetPrompts)
 	m.HandleFunc("GET /healthz", h.HandleHealtchCheck)
 

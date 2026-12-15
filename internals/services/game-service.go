@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"math/rand"
@@ -37,18 +38,28 @@ func (g *GameService) Shutdown() {
 	g.notificationChannel = nil
 }
 
-func (g *GameService) shuffleQuestions() []config.Question {
-	out := make([]config.Question, len(g.GetQuestions()))
-	existingQuestions := g.store.GetGameQuestions()
-	copy(out, existingQuestions)
+func shuffleQuestions(questions []config.Question) []config.Question {
+	out := make([]config.Question, len(questions))
+	copy(out, questions)
 	r := rand.New(rand.NewSource(time.Now().UnixNano()))
 	r.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
 	return out
 }
 
-func (g *GameService) CreateGame(input game.NewGameInput) *game.Game {
-	questions := g.shuffleQuestions()
-	input.Questions = questions
+// CreateGame starts a game with the given deck, or the default mix when deckId is empty.
+func (g *GameService) CreateGame(ctx context.Context, input game.NewGameInput, deckId string) (*game.Game, error) {
+	questions := g.store.GetGameQuestions()
+	if deckId != "" {
+		deck, err := g.store.DeckStore.GetDeck(ctx, deckId)
+		if err != nil {
+			return nil, err
+		}
+		if len(deck.Questions) == 0 {
+			return nil, store.ErrDeckNotFound
+		}
+		questions = deck.Questions
+	}
+	input.Questions = shuffleQuestions(questions)
 	newGame := game.NewGame(input, g.notificationChannel, func(gameId string) {
 		g.store.RemoveGame(gameId)
 	})
@@ -62,7 +73,7 @@ func (g *GameService) CreateGame(input game.NewGameInput) *game.Game {
 	}()
 
 	g.store.AddNewGame(newGame)
-	return newGame
+	return newGame, nil
 }
 
 func NewGameService(store *store.Store, clients *serviceClients.ServiceClients) *GameService {

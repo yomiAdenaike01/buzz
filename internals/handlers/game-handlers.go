@@ -3,8 +3,8 @@ package handlers
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -15,6 +15,7 @@ import (
 	"github.com/yomiAdenaike01/buzz-core/internals/responses"
 	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
 	"github.com/yomiAdenaike01/buzz-core/internals/services"
+	"github.com/yomiAdenaike01/buzz-core/internals/store"
 )
 
 type ConnectState struct {
@@ -27,6 +28,7 @@ type ConnectState struct {
 
 type Handlers struct {
 	gameService         *services.GameService
+	deckService         *services.DeckService
 	notificationClient  *serviceClients.NotificationClient
 	notificationChannel chan serviceClients.NotificationContent
 }
@@ -39,13 +41,14 @@ var u = websocket.Upgrader{
 	},
 }
 
-func NewHandlers(gameService *services.GameService) *Handlers {
+func NewHandlers(gameService *services.GameService, deckService *services.DeckService) *Handlers {
 	return &Handlers{
 		gameService: gameService,
+		deckService: deckService,
 	}
 }
 
-func (h *Handlers) updgradeConnection(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+func (h *Handlers) toWSConnection(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
 	conn, err := u.Upgrade(w, r, r.Header)
 	if err != nil {
 		return nil, err
@@ -67,6 +70,32 @@ func getQueryStateParam(urlValues url.Values) (ConnectState, error) {
 	return connectPayload, nil
 }
 
+func (h *Handlers) HandleCreateDeck(w http.ResponseWriter, r *http.Request) {
+	var req services.CreateDeckRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
+		responses.WriteErrResponse(w, http.StatusBadRequest, "invalid JSON body")
+		return
+	}
+
+	result, err := h.deckService.CreateDeck(r.Context(), req)
+	switch {
+	case errors.Is(err, services.ErrInvalidDeckRequest):
+		responses.WriteErrResponse(w, http.StatusBadRequest, err.Error())
+		return
+	case errors.Is(err, services.ErrBankNotIndexed):
+		responses.WriteErrResponse(w, http.StatusServiceUnavailable, err.Error())
+		return
+	case err != nil:
+		log.Printf("[handlers.HandleCreateDeck] failed err=%v", err)
+		responses.WriteErrResponse(w, http.StatusInternalServerError, "failed to create deck")
+		return
+	}
+	log.Printf("[handlers.HandleCreateDeck] deck=%s cached=%t similarity=%.3f", result.DeckId, result.Cached, result.Similarity)
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(result); err != nil {
+		log.Printf("[handlers.HandleCreateDeck] failed to write response err=%v", err)
+	}
+}
 func (h *Handlers) HandleConnectToGame(w http.ResponseWriter, r *http.Request) {
 	stateQuery := r.URL.Query().Get("state")
 	state, err := getQueryStateParam(r.URL.Query())
@@ -97,13 +126,13 @@ func (h *Handlers) HandleConnectToGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, err := h.updgradeConnection(w, r)
+	conn, err := h.toWSConnection(w, r)
 	if err != nil {
 		responses.WriteErrResponse(w, http.StatusInternalServerError, fmt.Sprintf("failed to establish a connection reason=%s", err.Error()))
 		return
 	}
 
-	gameInstance.CreatePlayer(game.BaseCreatePlayerInput{
+	gameInstance.CreatePlayer(game.BaseNewPlayerInput{
 		Connection: conn,
 		PlayerDetails: game.PlayerDetails{
 			Id:                state.PlayerId,
@@ -121,22 +150,29 @@ func (h *Handlers) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	// }
 	// log.Printf("Posts =%v", posts)
 
-	d, err := io.ReadAll(r.Body)
-	if err != nil {
-		responses.WriteErrResponse(w, http.StatusInternalServerError, "request failed")
-	}
 	var createGameInput struct {
-		Name string `json:"name"`
+		Name   string `json:"name"`
+		DeckId string `json:"deckId"` // optional: empty = default mix
 	}
-	if err := json.Unmarshal(d, &createGameInput); err != nil {
-		responses.WriteErrResponse(w, http.StatusInternalServerError, "failed to parse input")
+	if err := json.NewDecoder(r.Body).Decode(&createGameInput); err != nil {
+		responses.WriteErrResponse(w, http.StatusBadRequest, "failed to parse input")
+		return
 	}
-	log.Printf("[handlers.HandleCreateGame] Creating game name=%s", createGameInput.Name)
+	log.Printf("[handlers.HandleCreateGame] Creating game name=%s deck=%s", createGameInput.Name, createGameInput.DeckId)
 	playerId := uuid.NewString()
-	gameInstance := h.gameService.CreateGame(game.NewGameInput{
+	gameInstance, err := h.gameService.CreateGame(r.Context(), game.NewGameInput{
 		Name:    createGameInput.Name,
 		OwnerId: playerId,
-	})
+	}, createGameInput.DeckId)
+	if errors.Is(err, store.ErrDeckNotFound) {
+		responses.WriteErrResponse(w, http.StatusNotFound, "deck not found")
+		return
+	}
+	if err != nil {
+		log.Printf("[handlers.HandleCreateGame] failed err=%v", err)
+		responses.WriteErrResponse(w, http.StatusInternalServerError, "failed to create game")
+		return
+	}
 	responses.WriteJSON(w, map[string]any{
 		"id":  gameInstance.Id,
 		"pid": playerId,
