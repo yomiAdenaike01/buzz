@@ -69,8 +69,6 @@ func (g *Game) emit(msg gameMessage) {
 	case g.Out <- msg:
 	case <-time.After(constants.MAX_EMIT_TIMEOUT):
 		log.Println("emit timeout; dropping message type:", msg.MessageType)
-	default:
-		log.Println("Failed to send message to game out")
 	}
 
 }

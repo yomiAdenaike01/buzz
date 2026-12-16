@@ -9,7 +9,18 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/yomiAdenaike01/buzz-core/internals/constants"
+	"github.com/yomiAdenaike01/buzz-core/internals/utils"
 )
+
+func (p *Player) sendTo(msgType messageType, content any) bool {
+	log.Printf("sending message_type=%s to player=%s", msgType, p.Id)
+	return p.send(gameMessage{
+		SentFrom:    SentFromGame,
+		Dest:        p.Id,
+		MessageType: msgType,
+		Content:     utils.MustJSON(content),
+	})
+}
 
 type PlayerDetails struct {
 	Name              string `json:"name"`
@@ -41,12 +52,11 @@ const (
 	pongWait   = 3 * pingPeriod   // tolerate a couple missed pongs (≈90s)
 )
 
-func (p *Player) Send(msg gameMessage) bool {
+func (p *Player) send(msg gameMessage) bool {
 	timer := time.NewTimer(constants.MAX_EMIT_TIMEOUT)
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		// might be slow consider dropping
 		log.Println("[Player.Send]: Failed to send message in duration, dropping player")
 		p.RemoveConnection()
 		return false

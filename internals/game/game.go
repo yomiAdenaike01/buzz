@@ -32,6 +32,7 @@ type gameEvent struct {
 }
 type Game struct {
 	Name          string                 `json:"name"`
+	betweenTurns  betweenTurns           `json:"-"`
 	pauseState    *pause                 `json:"-"`
 	Id            string                 `json:"id"`
 	Players       map[string]*Player     `json:"players"`
@@ -265,6 +266,7 @@ func questionResult(fq finishedQuestion) (messageType, any) {
 
 // schedule asks the next question, or stops the timer if the round is over.
 func (g *Game) schedule() {
+	g.betweenTurns.apply()
 	if !g.askQuestion() {
 		g.stopTimer()
 		//TODO: end round give summary and start new round
@@ -286,25 +288,9 @@ func (g *Game) scheduleAfterCountdown() {
 		}),
 	})
 }
-func (g *Game) drainRemovalQueue() {
-	if len(g.removalQueue) == 0 {
-		return
-	}
-	log.Println("DRAIN-REMOVAL-QUEUE")
-	toRemove := slices.Collect(maps.Keys(g.removalQueue))
-	currentPlayers := g.GetPlayers()
-	for _, playerId := range toRemove {
-		delete(currentPlayers, playerId)
-	}
-	g.mu.Lock()
-	g.Players = currentPlayers
-	g.mu.Unlock()
 
-	g.emitPlayerLeft(toRemove)
-}
 func (g *Game) startNewRound() {
 	// drain waiting to remove
-	g.drainRemovalQueue()
 	g.round = NewRound(g.QuestionSet, g.getPlayerOrder(), questionDuration)
 }
 
@@ -363,18 +349,7 @@ func (g *Game) CreatePlayer(input BaseNewPlayerInput) *Player {
 		})
 	}
 
-	// decide message type for after creating game
-	messageType := MessageGameCreatedSuccess
-
-	if p.Id != g.OwnerId {
-		messageType = MessageGameConnectSuccess
-	}
-	p.Send(gameMessage{
-		MessageType: messageType,
-		Content:     toGameJSON(g),
-		Dest:        p.Id,
-		SentFrom:    SentFromGame,
-	})
+	g.sendConnectSuccess(p)
 	g.syncPlayer(p)
 	return p
 }
@@ -388,28 +363,11 @@ func (g *Game) syncPlayer(p *Player) {
 	if untilRoundEnds > time.Second*5 {
 		// emit current players turn
 		round.addPlayer(p.Id)
-		t := round.active.turn
-		p.Send(gameMessage{
-			SentFrom:    SentFromGame,
-			Dest:        p.Id,
-			MessageType: MessageTypeGameAskQuestion,
-			Content: utils.MustJSON(map[string]any{
-				"player_id":      t.askerId,
-				"question":       t.question,
-				"ends_at_ms":     t.endsAt.UnixMilli(),
-				"game_now_ms":    time.Now().UnixMilli(),
-				"question_index": t.index,
-			})})
+		sendCatchUpQuestion(p, round.active.turn)
 		return
 	}
 	// emit waiting screen for the next round which stars in....
-	p.Send(gameMessage{
-		MessageType: MessageGameWaitTillNextRound,
-		Content: utils.MustJSON(map[string]any{
-			"type":  "WAITING",
-			"until": time.Until(round.active.turn.endsAt).Milliseconds(),
-		}),
-	})
+	sendWaitForNextRound(p, untilRoundEnds)
 }
 
 func (g *Game) sendNotification(notificationContent map[string]string) {
@@ -471,7 +429,7 @@ func (g *Game) skip() {
 	}
 	g.schedule()
 }
-func (g *Game) disconnectPlayer(pid string) bool {
+func (g *Game) attemptDisconnectPlayer(pid string) bool {
 	log.Printf("disconnecting player=%s", pid)
 	players := g.GetPlayers()
 	target, ok := players[pid]
@@ -481,15 +439,7 @@ func (g *Game) disconnectPlayer(pid string) bool {
 	// is owner ?
 	if g.OwnerId == pid {
 		log.Printf("cannot remove player=%s is owner", pid)
-		target.Send(gameMessage{
-			MessageType: MessageCannotLeave,
-			Content: utils.MustJSON(map[string]any{
-				"message": "You are an owner",
-				"suggested_action": map[string]any{
-					"action": "stop",
-				},
-			}),
-		})
+		sendCannotLeaveOwner(target)
 		return false
 	}
 	// has current round ?
@@ -499,36 +449,17 @@ func (g *Game) disconnectPlayer(pid string) bool {
 	}
 	// add to queue if voting round or is currently being asked
 	if round.active.turn.askerId == pid || round.active.question.CanVote() {
-		_, ok := g.removalQueue[pid]
-		if ok {
-			log.Println("User has already left")
-			return false
-		}
-		g.removalQueue[pid] = true
-
-		target.Send(gameMessage{
-			SentFrom:    SentFromGame,
-			Dest:        target.Id,
-			MessageType: MessageCannotLeave,
-			Content: utils.MustJSON(map[string]any{
-				"message": "you cannot leave as your are active in a round",
-				"suggested_action": map[string]any{
-					"round_ends_at": round.active.turn.endsAt.UnixMilli(),
-					"action":        "will_join",
-				},
-			}),
+		g.betweenTurns.register(func() {
+			g.disconnectPlayer(target)
 		})
+
+		sendCannotLeaveActive(target, round.active.turn.endsAt)
 		return false
 	}
 
 	if ok := round.removePlayer(pid); !ok {
 		log.Printf("failed to remove player id=%s", pid)
-		target.Send(gameMessage{
-			MessageType: MessageTypeFailedToRemove,
-			Content: utils.MustJSON(map[string]any{
-				"message": "failed to remove, please try again later",
-			}),
-		})
+		sendRemoveFailed(target)
 		return false
 	}
 	g.mu.Lock()
@@ -536,16 +467,18 @@ func (g *Game) disconnectPlayer(pid string) bool {
 	delete(g.Players, pid)
 	log.Println("after", len(g.Players))
 	g.mu.Unlock()
-	target.Send(gameMessage{
-		MessageType: "LEAVE",
-		Dest:        pid,
-		SentFrom:    SentFromGame,
-		Content: utils.MustJSON(map[string]any{
-			"success": true,
-		}),
-	})
+
+	sendLeaveConfirmation(target)
 	g.emitPlayerLeft([]string{pid})
 	return true
+}
+func (g *Game) disconnectPlayer(p *Player) {
+	if round := g.getRound(); round != nil {
+		round.removePlayer(p.Id)
+		sendLeaveConfirmation(p)
+		g.emitPlayerLeft([]string{p.Id})
+	}
+
 }
 func (g *Game) handleIncomingMessage(msg gameMessage) {
 	switch msg.MessageType {
@@ -554,7 +487,7 @@ func (g *Game) handleIncomingMessage(msg gameMessage) {
 	case MessageTypeGameStart:
 		g.start()
 	case MessageTypeGameDisconnect:
-		g.disconnectPlayer(msg.SentFrom)
+		g.attemptDisconnectPlayer(msg.SentFrom)
 	case MessageTypeGameSkip:
 		g.skip()
 	case MessageTypeQuestionComplete:
@@ -608,7 +541,7 @@ func (g *Game) write() {
 				if msg.Dest == DestNotSender && p.Id == msg.SentFrom {
 					continue
 				}
-				p.Send(msg)
+				p.send(msg)
 			}
 		case <-g.ctx.Done():
 			return
@@ -644,6 +577,9 @@ func NewGame(input NewGameInput, notificationChannel chan map[string]string, onS
 		ctx:           ctx,
 		cancel:        cancel,
 		removalQueue:  make(map[string]bool, 20),
+		betweenTurns: betweenTurns{
+			pending: make([]func(), 0),
+		},
 	}
 	go g.write()
 	go g.read()

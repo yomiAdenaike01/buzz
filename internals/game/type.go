@@ -28,6 +28,7 @@ const (
 	MessageTypeGameEnd            messageType = "GAME_END"
 	MessageTypeVoteResult         messageType = "VOTE_RESULT"
 	MessageTypeQuestionResult     messageType = "QUESTION_RESULT"
+	MessageTypeLeave              messageType = "LEAVE"
 
 	SentFromGame  sentFrom = "GAME"
 	DestAll       dest     = "*"
