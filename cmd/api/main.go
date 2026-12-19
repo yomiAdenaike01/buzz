@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log"
 	"log/slog"
 	"net/http"
@@ -24,6 +26,10 @@ func loadEnvOrThrow() {
 	basePath := filepath.Join(filepath.Dir(b), "..", "..")
 	envPath := filepath.Join(basePath, ".env")
 	if err := godotenv.Load(envPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			slog.Info("no .env file found, using environment variables", slog.String("path", envPath))
+			return
+		}
 		panic(err)
 	}
 }
