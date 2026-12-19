@@ -8,12 +8,12 @@ import (
 )
 
 //go:embed questions_by_category.json
-var questionsByCategoryJSON []byte
+var questionsJSON []byte
 
 // LoadDeck returns the built-in question bank, grouped by category.
 func LoadDeck() (map[string][]question.Question, error) {
 	var inputsByCat map[string][]question.Input
-	if err := json.Unmarshal(questionsByCategoryJSON, &inputsByCat); err != nil {
+	if err := json.Unmarshal(questionsJSON, &inputsByCat); err != nil {
 		return nil, err
 	}
 	questionsByCat := make(map[string][]question.Question, len(inputsByCat))

@@ -13,6 +13,7 @@ type AppConfig struct {
 	DATABASE_URL           string
 	OLLAMA_URL             string
 	EMBED_MODEL            string
+	PORT                   string
 }
 
 func (a AppConfig) GetConfigFilePath(filename string) string {
@@ -41,6 +42,7 @@ func NewConfig() AppConfig {
 		DATABASE_URL:           os.Getenv("DATABASE_URL"),
 		OLLAMA_URL:             envOr("OLLAMA_URL", "http://localhost:55000"),
 		EMBED_MODEL:            envOr("EMBED_MODEL", "nomic-embed-text"),
+		PORT:                   envOr("PORT", "9080"),
 	}
 }
 

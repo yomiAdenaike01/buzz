@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"log/slog"
@@ -24,13 +25,12 @@ import (
 func loadEnvOrThrow() {
 	_, b, _, _ := runtime.Caller(0)
 	basePath := filepath.Join(filepath.Dir(b), "..", "..")
-	envPath := filepath.Join(basePath, ".env")
+	envPath := filepath.Join(basePath, ".env.local")
 	if err := godotenv.Load(envPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			slog.Info("no .env file found, using environment variables", slog.String("path", envPath))
 			return
 		}
-		panic(err)
 	}
 }
 
@@ -48,7 +48,7 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 
 	m := http.NewServeMux()
-	port := ":9080"
+	port := fmt.Sprintf(":%s", appConfig.PORT)
 
 	questions, err := store.NewQuestions(ctx, appConfig)
 	games := store.NewGames()
