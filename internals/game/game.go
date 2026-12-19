@@ -3,19 +3,23 @@ package game
 import (
 	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"maps"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/yomiAdenaike01/buzz-core/internals/config"
 	"github.com/yomiAdenaike01/buzz-core/internals/constants"
+	"github.com/yomiAdenaike01/buzz-core/internals/question"
 	"github.com/yomiAdenaike01/buzz-core/internals/utils"
 )
 
 type gameEventType string
+
+func (g gameEventType) String() string {
+	return string(g)
+}
 
 const (
 	// the open question's time ran out
@@ -31,13 +35,13 @@ type gameEvent struct {
 	turn int
 }
 type Game struct {
+	logger        *slog.Logger
 	Name          string                 `json:"name"`
-	betweenTurns  betweenTurns           `json:"-"`
 	pauseState    *pause                 `json:"-"`
 	Id            string                 `json:"id"`
 	Players       map[string]*Player     `json:"players"`
 	CurrentRound  int                    `json:"current_round"`
-	QuestionSet   []config.Question      `json:"questions"`
+	QuestionSet   []question.Question    `json:"questions"`
 	DateCreated   time.Time              `json:"date_created"`
 	Status        constants.GAME_STATUS  `json:"status"`
 	Out           chan gameMessage       `json:"-"`
@@ -64,7 +68,7 @@ const (
 type NewGameInput struct {
 	Name      string
 	OwnerId   string
-	Questions []config.Question
+	Questions []question.Question
 }
 
 type GamePayload struct {
@@ -83,11 +87,12 @@ func (g *Game) OnNotification() <-chan map[string]string {
 }
 
 func (g *Game) Stop() error {
-	log.Println("[Game.Stop]: Stopping game")
+	g.logger.Info("stopping game")
 
 	g.mu.Lock()
 	if g.Status == constants.GAMESTATUS_ENDED {
 		g.mu.Unlock()
+		g.logger.Debug("stop ignored, game already ended")
 		return nil
 	}
 	g.Status = constants.GAMESTATUS_ENDED
@@ -104,14 +109,14 @@ func (g *Game) Stop() error {
 	// loop and read exit on this. In and Out are never closed: players and
 	// timers may still be sending, and a send on a closed channel panics.
 	g.cancel()
-	wg := sync.WaitGroup{}
+	g.logger.Info("disconnecting players", slog.Int("player_count", len(players)))
 	// sever all connections
 	for _, player := range players {
-		wg.Add(1)
 		go player.RemoveConnection()
 	}
 
 	g.OnStopGame(g.Id)
+	g.logger.Info("game stopped")
 	return nil
 }
 
@@ -161,15 +166,20 @@ func (g *Game) getRound() *Round {
 func (g *Game) closeQuestion() {
 	round := g.getRound()
 	if round == nil {
+		g.logger.Debug("close question ignored, no active round")
 		return
 	}
 	fq, ok := round.close()
 	if !ok {
+		g.logger.Debug("close question ignored, question already closed")
 		return
 	}
-	log.Printf("[Game.closeQuestion]: questionId=%s complete", fq.question.GetId())
+	g.logger.Info("question closed",
+		slog.String("question_id", fq.question.GetId()),
+		slog.Int("answer_count", len(fq.answers)),
+	)
 	g.emitQuestionResult(fq)
-	g.scheduleAfterCountdown()
+	g.advanceTurnAfterCountdown()
 }
 
 // onQuestionTimeout runs when the question's time runs out. If anyone answered,
@@ -177,34 +187,64 @@ func (g *Game) closeQuestion() {
 func (g *Game) onQuestionTimeout() {
 	round := g.getRound()
 	if round == nil {
+		g.logger.Debug("question timeout ignored, no active round")
 		return
 	}
 	fq, ok := round.close()
 	if !ok {
+		g.logger.Debug("question timeout ignored, question already closed")
 		return
 	}
+	logger := g.logger.With(
+		slog.String("question_id", fq.question.GetId()),
+		slog.Int("answer_count", len(fq.answers)),
+	)
 	if len(fq.answers) == 0 {
-		g.schedule()
+		logger.Info("question timed out with no answers, advancing turn")
+		g.advanceTurn()
 		return
 	}
+	logger.Info("question timed out, emitting result")
 	g.emitQuestionResult(fq)
-	g.scheduleAfterCountdown()
+	g.advanceTurnAfterCountdown()
 }
 
-// askQuestion starts the next turn. It returns false when the round is over.
-// Timed questions arm the timeout; untimed ones (votes) wait until everyone has answered.
-func (g *Game) askQuestion() bool {
-	log.Println("[askQuestion]: Processing next question..")
+func (g *Game) nextQuestion() bool {
+	g.logger.Debug("processing next question")
 	round := g.getRound()
 	if round == nil {
+		g.logger.Warn("cannot ask next question, no active round")
 		return false
 	}
-	t, ok := round.nextTurn()
+	t, ok, betweenTurnChanges := round.nextTurn()
 	if !ok {
-		log.Println("[askQuestion]: Round complete")
-		return false
+		g.logger.Warn("failed to iterate next turn", slog.Int("turn", round.turnNumber()))
 	}
-	log.Printf("[askQuestion]: askerId=%s questionId=%s timed=%t", t.askerId, t.question.GetId(), t.timed)
+	playersToRemove, ok := betweenTurnChanges[actionKindRemove]
+	playersList := g.GetPlayers()
+	if ok && len(playersToRemove) > 0 {
+		g.logger.Info("removing queued players between turns", slog.Any("player_ids", playersToRemove))
+		g.emitLeaveConfirmations(playersToRemove)
+		for _, playerId := range playersToRemove {
+			player, ok := playersList[playerId]
+			if !ok {
+				continue
+			}
+			player.RemoveConnection()
+			g.mu.Lock()
+			delete(g.Players, player.Id)
+			g.mu.Unlock()
+		}
+
+	}
+
+	g.logger.Info("asking question",
+		slog.Int("turn", round.turnNumber()),
+		slog.String("asker_id", t.askerId),
+		slog.String("question_id", t.question.GetId()),
+		slog.String("question_type", string(t.question.GetQuestionType())),
+		slog.Bool("timed", t.timed),
+	)
 	if t.timed {
 		g.resetTimer(time.Until(t.endsAt), EVENT_TYPE_QUESTION_TIMEOUT)
 	} else {
@@ -219,6 +259,7 @@ func (g *Game) stopTimer() {
 	defer g.mu.Unlock()
 	if g.timer != nil {
 		g.timer.Stop()
+		g.logger.Debug("timer stopped")
 	}
 }
 
@@ -232,11 +273,17 @@ func (g *Game) resetTimer(d time.Duration, kind gameEventType) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.Status == constants.GAMESTATUS_ENDED {
+		g.logger.Debug("timer not armed, game ended", slog.String("event", kind.String()))
 		return
 	}
 	if g.timer != nil {
 		g.timer.Stop()
 	}
+	g.logger.Debug("timer armed",
+		slog.String("event", kind.String()),
+		slog.Int("turn", ev.turn),
+		slog.Duration("fires_in", d),
+	)
 	g.timer = time.AfterFunc(d, func() {
 		select {
 		case g.events <- ev:
@@ -248,9 +295,9 @@ func (g *Game) resetTimer(d time.Duration, kind gameEventType) {
 // questionResult works out a finished question's result. Only this differs between question types.
 func questionResult(fq finishedQuestion) (messageType, any) {
 	switch fq.question.GetQuestionType() {
-	case config.QuestionTypeVote:
+	case question.TypeVote:
 		return MessageTypeVoteResult, tallyVotes(fq.answers)
-	case config.QuestionTypeGuessMyAnswer:
+	case question.TypeGuessMyAnswer:
 		return MessageTypeQuestionResult, map[string]any{
 			"question_id":  fq.question.GetId(),
 			"answers":      fq.answers,
@@ -264,18 +311,19 @@ func questionResult(fq finishedQuestion) (messageType, any) {
 	}
 }
 
-// schedule asks the next question, or stops the timer if the round is over.
-func (g *Game) schedule() {
-	g.betweenTurns.apply()
-	if !g.askQuestion() {
+// advanceTurn asks the next question, or stops the timer if the round is over.
+func (g *Game) advanceTurn() {
+	if !g.nextQuestion() {
+		g.logger.Info("no further questions, round over")
 		g.stopTimer()
 		//TODO: end round give summary and start new round
 	}
 }
 
-// scheduleAfterCountdown tells players when the next question starts and asks it then.
-func (g *Game) scheduleAfterCountdown() {
+// advanceTurnAfterCountdown tells players when the next question starts and asks it then.
+func (g *Game) advanceTurnAfterCountdown() {
 	now := time.Now()
+	g.logger.Info("next question countdown started", slog.Duration("delay", nextQuestionDelay))
 	g.resetTimer(nextQuestionDelay, EVENT_TYPE_NEXT_QUESTION)
 
 	g.emit(gameMessage{
@@ -289,22 +337,30 @@ func (g *Game) scheduleAfterCountdown() {
 	})
 }
 
-func (g *Game) startNewRound() {
-	// drain waiting to remove
-	g.round = NewRound(g.QuestionSet, g.getPlayerOrder(), questionDuration)
-}
-
 func (g *Game) start() {
-	// must finish before schedule, or there is no round to ask from
-	g.startNewRound()
+	order := g.getPlayerOrder()
+	g.logger.Info("starting game",
+		slog.Int("player_count", len(order)),
+		slog.Int("question_count", len(g.QuestionSet)),
+	)
+
+	g.mu.Lock()
+	g.round = NewRound(g.ctx, g.QuestionSet, order, questionDuration)
+	g.mu.Unlock()
+
 	g.setGameStatus(constants.GAMESTATUS_STARTED)
-	g.schedule()
+	g.advanceTurn()
 }
 
 func (g *Game) setGameStatus(status constants.GAME_STATUS) {
 	g.mu.Lock()
+	previous := g.Status
 	g.Status = status
 	g.mu.Unlock()
+	g.logger.Info("game status changed",
+		slog.String("from", string(previous)),
+		slog.String("to", string(status)),
+	)
 	g.emit(gameMessage{
 		SentFrom: g.OwnerId,
 		Content: utils.MustJSON(map[string]string{
@@ -324,7 +380,7 @@ func (g *Game) GetPlayers() map[string]*Player {
 	return snap
 }
 
-func (g *Game) CreatePlayer(input BaseNewPlayerInput) *Player {
+func (g *Game) Connect(input BaseNewPlayerInput) *Player {
 	// create player
 	p := NewPlayer(NewPlayerInput{
 		Out: g.In,
@@ -339,17 +395,26 @@ func (g *Game) CreatePlayer(input BaseNewPlayerInput) *Player {
 	// assign new player
 	g.mu.Lock()
 	g.Players[p.Id] = p
+	playerCount := len(g.Players)
 	g.mu.Unlock()
 
-	if p.Id != g.OwnerId {
+	isOwner := p.Id == g.OwnerId
+	g.logger.Info("player connected",
+		slog.String("player_id", p.Id),
+		slog.String("player_name", p.Name),
+		slog.Bool("is_owner", isOwner),
+		slog.Int("player_count", playerCount),
+	)
+
+	if !isOwner {
 		// alert users on new user joined
-		g.emitNewPlayerJoined(PlayerDetails{
+		g.emitJoinSuccess(PlayerDetails{
 			Id:   p.Id,
 			Name: p.Name,
 		})
 	}
 
-	g.sendConnectSuccess(p)
+	g.sendJoinSuccess(p)
 	g.syncPlayer(p)
 	return p
 }
@@ -357,31 +422,32 @@ func (g *Game) CreatePlayer(input BaseNewPlayerInput) *Player {
 func (g *Game) syncPlayer(p *Player) {
 	round := g.getRound()
 	if round == nil {
+		g.logger.Debug("player sync skipped, no active round", slog.String("player_id", p.Id))
 		return
 	}
 	untilRoundEnds := time.Until(round.active.turn.endsAt)
 	if untilRoundEnds > time.Second*5 {
 		// emit current players turn
+		g.logger.Info("player joined mid-turn, sending catch-up question",
+			slog.String("player_id", p.Id),
+			slog.Duration("remaining", untilRoundEnds),
+		)
 		round.addPlayer(p.Id)
 		sendCatchUpQuestion(p, round.active.turn)
 		return
 	}
 	// emit waiting screen for the next round which stars in....
+	g.logger.Info("player joined near turn end, waiting for next round",
+		slog.String("player_id", p.Id),
+		slog.Duration("remaining", untilRoundEnds),
+	)
 	sendWaitForNextRound(p, untilRoundEnds)
-}
-
-func (g *Game) sendNotification(notificationContent map[string]string) {
-	g.notifications <- notificationContent
-	// err := g.notificationClient.SendNotification(notificationContent)
-	// if err != nil {
-	// 	log.Printf("[Game.emitNewPlayerJoined] Failed to send notification to %s", notificationContent.To)
-	// }
 }
 
 func (g *Game) answerQuestion(msg gameMessage) {
 	a, err := parseAnswer(msg.Content)
 	if err != nil {
-		log.Printf("[Game.answerQuestion]: invalid answer from playerId=%s err=%s", msg.SentFrom, err)
+		g.logger.Warn("invalid answer", slog.String("player_id", msg.SentFrom), slog.Any("error", err))
 		return
 	}
 	g.recordAnswer(msg.SentFrom, a)
@@ -391,13 +457,20 @@ func (g *Game) answerQuestion(msg gameMessage) {
 func (g *Game) submitVote(msg gameMessage) {
 	v, err := parseVote(msg.Content)
 	if err != nil {
-		log.Printf("[Game.submitVote]: invalid vote from playerId=%s err=%s", msg.SentFrom, err)
+		g.logger.Warn("invalid vote", slog.String("player_id", msg.SentFrom), slog.Any("error", err))
 		return
 	}
 	if _, ok := g.GetPlayers()[v.Candidate]; !ok {
-		log.Printf("[Game.submitVote]: unknown candidate=%s from playerId=%s", v.Candidate, msg.SentFrom)
+		g.logger.Warn("vote for unknown candidate",
+			slog.String("player_id", msg.SentFrom),
+			slog.String("candidate_id", v.Candidate),
+		)
 		return
 	}
+	g.logger.Debug("vote received",
+		slog.String("player_id", msg.SentFrom),
+		slog.String("candidate_id", v.Candidate),
+	)
 	g.recordAnswer(msg.SentFrom, answer{Answer: v.Candidate})
 }
 
@@ -407,91 +480,110 @@ func (g *Game) recordAnswer(playerId string, a answer) {
 
 	round := g.getRound()
 	if round == nil {
+		g.logger.Warn("answer ignored, no active round", slog.String("player_id", playerId))
 		return
 	}
 	allAnswered, err := round.answer(a)
 	switch {
 	case err == nil:
+		g.logger.Debug("answer recorded",
+			slog.String("player_id", playerId),
+			slog.Bool("all_answered", allAnswered),
+		)
 		if allAnswered {
+			g.logger.Info("all players answered, closing question")
 			g.closeQuestion()
 		}
 	case errors.Is(err, errQuestionExpired):
-		g.emitPlayerDrinks(playerId)
+		g.logger.Info("answer arrived after question expired", slog.String("player_id", playerId))
+		g.emitPlayerFails(playerId)
 	default:
-		log.Printf("[Game.recordAnswer]: rejected answer from playerId=%s err=%s", playerId, err)
+		g.logger.Warn("answer rejected", slog.String("player_id", playerId), slog.Any("error", err))
 	}
 }
 
 // skip abandons the open question without a result and asks the next one.
 func (g *Game) skip() {
+	g.logger.Info("skipping current question")
 	if round := g.getRound(); round != nil {
 		round.close()
 	}
-	g.schedule()
+	g.advanceTurn()
 }
-func (g *Game) attemptDisconnectPlayer(pid string) bool {
-	log.Printf("disconnecting player=%s", pid)
+
+func (g *Game) disconnect(pid string) bool {
+	logger := g.logger.With(slog.String("player_id", pid))
+	logger.Info("player requested disconnect")
 	players := g.GetPlayers()
 	target, ok := players[pid]
 	if !ok {
+		logger.Warn("disconnect ignored, player not in game")
 		return false
 	}
 	// is owner ?
 	if g.OwnerId == pid {
-		log.Printf("cannot remove player=%s is owner", pid)
+		logger.Info("disconnect refused, player is owner")
 		sendCannotLeaveOwner(target)
 		return false
 	}
 	// has current round ?
 	round := g.getRound()
 	if round == nil {
+		logger.Debug("disconnect ignored, no active round")
 		return false
 	}
 	// add to queue if voting round or is currently being asked
 	if round.active.turn.askerId == pid || round.active.question.CanVote() {
-		g.betweenTurns.register(func() {
-			g.disconnectPlayer(target)
-		})
-
+		logger.Info("player is active in current turn, queued for removal",
+			slog.Bool("is_asker", round.active.turn.askerId == pid),
+			slog.Bool("is_vote", round.active.question.CanVote()),
+		)
+		round.queueRemovePlayer(pid)
 		sendCannotLeaveActive(target, round.active.turn.endsAt)
 		return false
 	}
 
 	if ok := round.removePlayer(pid); !ok {
-		log.Printf("failed to remove player id=%s", pid)
+		logger.Error("failed to remove player from round")
 		sendRemoveFailed(target)
 		return false
 	}
 	g.mu.Lock()
-	log.Println("before", len(g.Players))
 	delete(g.Players, pid)
-	log.Println("after", len(g.Players))
+	remaining := len(g.Players)
 	g.mu.Unlock()
+	logger.Info("player removed", slog.Int("player_count", remaining))
 
 	sendLeaveConfirmation(target)
-	g.emitPlayerLeft([]string{pid})
+	g.emitManyPlayersLeft([]string{pid})
 	return true
 }
-func (g *Game) disconnectPlayer(p *Player) {
-	if round := g.getRound(); round != nil {
-		round.removePlayer(p.Id)
-		sendLeaveConfirmation(p)
-		g.emitPlayerLeft([]string{p.Id})
-	}
 
-}
 func (g *Game) handleIncomingMessage(msg gameMessage) {
+	g.logger.Debug("message received",
+		slog.String("type", string(msg.MessageType)),
+		slog.String("from", msg.SentFrom),
+	)
 	switch msg.MessageType {
 	case MessageTypeAnswerQuestion:
 		g.answerQuestion(msg)
 	case MessageTypeGameStart:
 		g.start()
+	case MessageTypeGameNextTurn:
+		g.mu.RLock()
+		owner := g.OwnerId
+		g.mu.RUnlock()
+		if msg.SentFrom != owner {
+			g.logger.Warn("next turn refused, sender is not owner", slog.String("player_id", msg.SentFrom))
+			return
+		}
+		g.nextQuestion()
 	case MessageTypeGameDisconnect:
-		g.attemptDisconnectPlayer(msg.SentFrom)
+		g.disconnect(msg.SentFrom)
 	case MessageTypeGameSkip:
 		g.skip()
 	case MessageTypeQuestionComplete:
-		g.schedule()
+		g.advanceTurn()
 	case MessageSubmitVote:
 		g.submitVote(msg)
 	case MessageStopGame:
@@ -501,10 +593,15 @@ func (g *Game) handleIncomingMessage(msg gameMessage) {
 	case MessageResumeGame:
 		g.resume(msg.Content)
 	default:
-		return
+		g.logger.Warn("unhandled message type",
+			slog.String("type", string(msg.MessageType)),
+			slog.String("from", msg.SentFrom),
+		)
 	}
 }
+
 func (g *Game) read() {
+	g.logger.Debug("read loop started")
 	for {
 		select {
 		case msg := <-g.In:
@@ -512,28 +609,33 @@ func (g *Game) read() {
 		case ev := <-g.events:
 			g.handleEvents(ev)
 		case <-g.ctx.Done():
+			g.logger.Debug("read loop exited")
 			return
 		}
-
 	}
-
 }
 
 func (g *Game) handleEvents(ev gameEvent) {
 	round := g.getRound()
 	if round == nil || ev.turn != round.turnNumber() {
 		// armed for a turn that has since moved on (skip, early finish), ignore
+		g.logger.Debug("stale timer event ignored",
+			slog.String("event", ev.kind.String()),
+			slog.Int("event_turn", ev.turn),
+		)
 		return
 	}
+	g.logger.Debug("timer event fired", slog.String("event", ev.kind.String()), slog.Int("turn", ev.turn))
 	switch ev.kind {
 	case EVENT_TYPE_QUESTION_TIMEOUT:
 		g.onQuestionTimeout()
 	case EVENT_TYPE_NEXT_QUESTION:
-		g.schedule()
+		g.advanceTurn()
 	}
 }
 
 func (g *Game) write() {
+	g.logger.Debug("write loop started")
 	for {
 		select {
 		case msg := <-g.Out:
@@ -544,43 +646,51 @@ func (g *Game) write() {
 				p.send(msg)
 			}
 		case <-g.ctx.Done():
+			g.logger.Debug("write loop exited")
 			return
 		}
 	}
 }
 
-func NewGame(input NewGameInput, notificationChannel chan map[string]string, onStopGame func(gameId string)) *Game {
+func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)) *Game {
+	id := uuid.NewString()
 	code, err := generateShortCode()
+	logger := slog.Default().With(slog.Group("game",
+		slog.String("id", id),
+		slog.String("shortcode", code),
+	))
 	if err != nil {
-		log.Println("[Game.NewGame]: Failed to generate shortcode")
+		logger.Error("failed to generate shortcode", slog.Any("error", err))
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	g := &Game{
-		Id:            uuid.NewString(),
-		Players:       make(map[string]*Player),
-		DateCreated:   time.Now(),
-		CurrentRound:  0,
-		Name:          input.Name,
-		Status:        constants.GAMESTATE_AWAITING_PLAYERS,
-		mu:            sync.RWMutex{},
-		Out:           make(chan gameMessage, 1025),
-		OwnerId:       input.OwnerId,
-		Shortcode:     code,
-		timer:         nil,
-		loadOnce:      sync.Once{},
-		In:            make(chan gameMessage, 256),
-		QuestionSet:   input.Questions,
-		OnStopGame:    onStopGame,
-		notifications: notificationChannel,
-		pauseState:    nil,
-		events:        make(chan gameEvent, 8),
-		ctx:           ctx,
-		cancel:        cancel,
-		removalQueue:  make(map[string]bool, 20),
-		betweenTurns: betweenTurns{
-			pending: make([]func(), 0),
-		},
+		logger:       logger,
+		Id:           id,
+		Players:      make(map[string]*Player),
+		DateCreated:  time.Now(),
+		CurrentRound: 0,
+		Name:         input.Name,
+		Status:       constants.GAMESTATE_AWAITING_PLAYERS,
+		mu:           sync.RWMutex{},
+		Out:          make(chan gameMessage, 1025),
+		OwnerId:      input.OwnerId,
+		Shortcode:    code,
+		timer:        nil,
+		loadOnce:     sync.Once{},
+		In:           make(chan gameMessage, 256),
+		QuestionSet:  input.Questions,
+		OnStopGame:   onStopGame,
+		pauseState:   nil,
+		events:       make(chan gameEvent, 8),
+		ctx:          ctx,
+		cancel:       cancel,
+		removalQueue: make(map[string]bool, 20),
 	}
+	logger.Info("game created",
+		slog.String("name", input.Name),
+		slog.String("owner_id", input.OwnerId),
+		slog.Int("question_count", len(input.Questions)),
+	)
 	go g.write()
 	go g.read()
 	return g

@@ -37,7 +37,7 @@ func (g *Game) resume(content string) {
 	t, ok := round.current()
 	if !ok {
 		// paused between questions (during the countdown): carry on with the next one
-		g.schedule()
+		g.advanceTurn()
 		return
 	}
 	// push the deadline out so answers after resume aren't treated as late

@@ -8,12 +8,12 @@ import (
 
 	"github.com/jmoiron/sqlx"
 	"github.com/pgvector/pgvector-go"
-	"github.com/yomiAdenaike01/buzz-core/internals/config"
+	"github.com/yomiAdenaike01/buzz-core/internals/question"
 )
 
 const DeckSourceGenerated = "generated"
 
-type DeckStore struct {
+type Decks struct {
 	db *sqlx.DB
 }
 
@@ -28,20 +28,20 @@ type questionRow struct {
 	Rare         bool   `db:"rare"`
 }
 
-func (q questionRow) toQuestion() config.Question {
-	return config.NewQuestion(config.QuestionInput{
+func (q questionRow) toQuestion() question.Question {
+	return question.New(question.Input{
 		Id:           q.Id,
 		Text:         q.Text,
 		Category:     q.Category,
-		QuestionType: config.QuestionType(q.QuestionType),
+		QuestionType: question.Type(q.QuestionType),
 		Metadata:     q.Metadata,
 		MinPlayers:   q.MinPlayers,
 		Rare:         q.Rare,
 	})
 }
 
-func toQuestions(rows []questionRow) []config.Question {
-	out := make([]config.Question, 0, len(rows))
+func toQuestions(rows []questionRow) []question.Question {
+	out := make([]question.Question, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, r.toQuestion())
 	}
@@ -53,14 +53,14 @@ const questionCols = `q.pk, q.id, q.text, q.category, q.question_type, q.metadat
 // ---------- reads ----------
 
 type Deck struct {
-	Id        string            `json:"id"`
-	Name      string            `json:"name"`
-	Questions []config.Question `json:"questions"`
+	Id        string              `json:"id"`
+	Name      string              `json:"name"`
+	Questions []question.Question `json:"questions"`
 }
 
 var ErrDeckNotFound = errors.New("deck not found")
 
-func (d *DeckStore) GetDeck(ctx context.Context, deckId string) (Deck, error) {
+func (d *Decks) Find(ctx context.Context, deckId string) (Deck, error) {
 	deck := Deck{Id: deckId}
 	if err := d.db.GetContext(ctx, &deck.Name, `SELECT name FROM decks WHERE id::text = $1`, deckId); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -101,7 +101,7 @@ type DeckMatch struct {
 
 // FindClosestRequest returns the most similar previous request with exactly the
 // same settings. The caller decides whether Similarity is close enough.
-func (d *DeckStore) FindClosestRequest(ctx context.Context, in FindDeck) (*DeckMatch, error) {
+func (d *Decks) FindClosestRequest(ctx context.Context, in FindDeck) (*DeckMatch, error) {
 	var m DeckMatch
 	err := d.db.GetContext(ctx, &m, `
 		SELECT d.id::text AS deck_id, d.name, dr.description,
@@ -125,7 +125,7 @@ func (d *DeckStore) FindClosestRequest(ctx context.Context, in FindDeck) (*DeckM
 
 // SearchQuestions returns the bank questions (builtin + reddit) nearest to the
 // embedding, limited to the given question types (all types if empty).
-func (d *DeckStore) SearchQuestions(ctx context.Context, embedding []float32, model string, questionTypes []string, limit int) ([]config.Question, error) {
+func (d *Decks) SearchQuestions(ctx context.Context, embedding []float32, model string, questionTypes []string, limit int) ([]question.Question, error) {
 	var rows []questionRow
 	if err := d.db.SelectContext(ctx, &rows, `
 		SELECT `+questionCols+`
@@ -157,7 +157,7 @@ type CreateDeckInput struct {
 
 // CreateGeneratedDeck saves a new deck and the request that produced it, in one
 // transaction, so a cache entry never points at a half-written deck.
-func (d *DeckStore) CreateGeneratedDeck(ctx context.Context, in CreateDeckInput) (string, error) {
+func (d *Decks) CreateGeneratedDeck(ctx context.Context, in CreateDeckInput) (string, error) {
 	tx, err := d.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return "", err
@@ -211,6 +211,6 @@ func nonNil(s []string) []string {
 	return s
 }
 
-func newDeckStore(db *sqlx.DB) *DeckStore {
-	return &DeckStore{db: db}
+func NewDecks(db *sqlx.DB) *Decks {
+	return &Decks{db: db}
 }

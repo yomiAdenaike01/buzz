@@ -2,6 +2,7 @@ package serviceClients
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -15,7 +16,7 @@ import (
 
 type AIServiceClient struct {
 	config     config.AppConfig
-	store      *store.Store
+	store      *store.Questions
 	httpClient *AIHttpClient
 }
 
@@ -30,12 +31,15 @@ type RawSummariseResult struct {
 	Text   string `json:"text"`
 }
 
-func (a *AIServiceClient) SummarisePosts(posts []Post) ([]SummariseResult, []error) {
+func (a *AIServiceClient) SummarisePosts(ctx context.Context, posts []Post) ([]SummariseResult, []error) {
 	var wg sync.WaitGroup
 	summariesChan := make(chan SummariseResult)
 	errChan := make(chan error)
 
 	for _, post := range posts {
+		if ctx.Err() != nil {
+			continue
+		}
 		wg.Add(1)
 		go func(p Post) {
 			defer wg.Done()
@@ -64,7 +68,7 @@ Do not include explanations, markdown, or any other text.`,
 				errChan <- err
 				return
 			}
-			summary, err := a.httpClient.Summarise(data)
+			summary, err := a.httpClient.Summarise(ctx, data)
 
 			if err != nil {
 				errChan <- err
@@ -119,11 +123,11 @@ func (a *AIHttpClient) getEndpoint() string {
 	return fmt.Sprintf("https://api.cloudflare.com%s", endpoint)
 }
 
-func (a *AIHttpClient) Summarise(instruction []byte) (SummariseResult, error) {
+func (a *AIHttpClient) Summarise(ctx context.Context, instruction []byte) (SummariseResult, error) {
 	log.Printf("[Summarise] Summarising from instruction")
 	var result SummariseResult
 
-	request, err := http.NewRequest("POST", a.getEndpoint(), bytes.NewReader(instruction))
+	request, err := http.NewRequestWithContext(ctx, "POST", a.getEndpoint(), bytes.NewReader(instruction))
 	if err != nil {
 		return result, fmt.Errorf("failed to build request=%w", err)
 	}
@@ -160,7 +164,7 @@ func newHttpClient(config config.AppConfig) *AIHttpClient {
 	}
 }
 
-func newAIServiceClient(config config.AppConfig, store *store.Store) *AIServiceClient {
+func newAIServiceClient(config config.AppConfig, store *store.Questions) *AIServiceClient {
 	httpClient := newHttpClient(config)
 	return &AIServiceClient{
 		config:     config,

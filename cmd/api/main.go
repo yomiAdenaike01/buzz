@@ -2,11 +2,10 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"time"
@@ -17,57 +16,63 @@ import (
 	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
 	"github.com/yomiAdenaike01/buzz-core/internals/services"
 	"github.com/yomiAdenaike01/buzz-core/internals/store"
+	"github.com/yomiAdenaike01/buzz-core/internals/web"
 )
 
-func main() {
+func loadEnvOrThrow() {
 	_, b, _, _ := runtime.Caller(0)
-	basePath := filepath.Join(filepath.Dir(b), "..", "..") // adjust if this file is deep in /internals
+	basePath := filepath.Join(filepath.Dir(b), "..", "..")
 	envPath := filepath.Join(basePath, ".env")
-	err := godotenv.Load(envPath)
-	if err != nil {
-		log.Println("No .env file found, falling back to OS env vars")
-		return
+	if err := godotenv.Load(envPath); err != nil {
+		panic(err)
 	}
+}
+
+func loadLogger() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+	})))
+
+}
+func main() {
+	loadLogger()
+	loadEnvOrThrow()
 	appConfig := config.NewConfig()
+
+	ctx, cancel := context.WithCancel(context.Background())
+
 	m := http.NewServeMux()
 	port := ":9080"
 
-	appStore, err := store.NewStore(context.Background(), appConfig)
+	questions, err := store.NewQuestions(ctx, appConfig)
+	games := store.NewGames()
+	decks := store.NewDecks(nil)
 	if err != nil {
 		log.Fatalf("Failed to set up store err=%v", err)
 	}
-	clients := serviceClients.New(appConfig, appStore)
-	gameService := services.NewGameService(appStore, clients)
-	deckService := services.NewDeckService(appStore.DeckStore, clients.Embed)
-	go clients.BuildChallenges(appStore)
-	h := handlers.NewHandlers(gameService, deckService)
+	clients := serviceClients.New(appConfig, questions)
+	lobby := services.NewLobby(ctx, services.NewLobbyInput{
+		Questions: questions,
+		Games:     games,
+		Decks:     decks,
+	})
 
-	m.HandleFunc("POST /create-game", h.HandleCreateGame)
-	m.HandleFunc("GET /connect", h.HandleConnectToGame)
-	m.HandleFunc("POST /deck", h.HandleCreateDeck)
+	h := handlers.New(lobby, services.NewDecks(decks, clients.Embed))
+
+	m.HandleFunc("POST /create-game", h.NewGame)
+	m.HandleFunc("GET /connect", h.Join)
+	m.HandleFunc("POST /deck", h.NewDeck)
 	m.HandleFunc("GET /prompts", h.HandleGetPrompts)
-	m.HandleFunc("GET /healthz", h.HandleHealtchCheck)
+	m.HandleFunc("GET /healthz", h.IsHealthy)
 
-	s := &http.Server{
-		Handler: m,
-		Addr:    port,
-	}
-	ctx, cancel := signal.NotifyContext(context.TODO(), os.Interrupt)
+	srv := web.New(ctx, m, port)
+	<-srv.Serve(ctx)
+	cancel()
+
+	timeout, cancel := context.WithTimeout(ctx, time.Second*10)
 
 	defer cancel()
-	go func() {
-		log.Printf("Starting server on port=%s", port)
-		if err := s.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Printf("Failed to start server at port %s err=%s", port, err.Error())
-		}
-	}()
-	<-ctx.Done()
-	log.Println("Server shutting down")
-	c, cancel := context.WithTimeout(ctx, time.Second*10)
-	defer cancel()
-	appStore.Shutdown(c)
+	games.EndAll(timeout)
+	srv.Stop(timeout)
 
-	if err := s.Shutdown(c); err != nil {
-		panic(err)
-	}
 }

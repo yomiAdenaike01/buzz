@@ -21,6 +21,7 @@ const (
 	MessagePauseGame              messageType = "PAUSE_GAME"
 	MessageResumeGame             messageType = "RESUME_GAME"
 	MessageTypeGameStart          messageType = "START_GAME"
+	MessageTypeGameNextTurn       messageType = "NEXT_TURN"
 	MessageTypeGameSkip           messageType = "SKIP_QUESTION"
 	MessageTypeGameDisconnect     messageType = "DISCONNECT_PLAYER"
 	MessageTypeAnswerQuestion     messageType = "ANSWER_QUESTION"

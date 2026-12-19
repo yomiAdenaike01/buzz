@@ -1,14 +1,9 @@
 package config
 
 import (
-	"embed"
-	"encoding/json"
 	"os"
 	"path/filepath"
 )
-
-//go:embed questions_by_category.json
-var files embed.FS
 
 type AppConfig struct {
 	CLOUD_FLARE_ACCOUNT_ID string
@@ -54,23 +49,4 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-func LoadDeck() (*map[string][]Question, error) {
-	data, err := files.ReadFile("questions_by_category.json")
-	if err != nil {
-		return nil, err
-	}
-	var inputsByCat map[string][]QuestionInput
-	if err := json.Unmarshal(data, &inputsByCat); err != nil {
-		return nil, err
-	}
-	questionsByCat := make(map[string][]Question, len(inputsByCat))
-	for category, inputs := range inputsByCat {
-		for i := range inputs {
-			inputs[i].Category = category
-		}
-		questionsByCat[category] = newQuestions(inputs)
-	}
-	return &questionsByCat, nil
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/joho/godotenv"
 	"github.com/pgvector/pgvector-go"
 	"github.com/yomiAdenaike01/buzz-core/internals/config"
+	"github.com/yomiAdenaike01/buzz-core/internals/question"
 	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
 	"github.com/yomiAdenaike01/buzz-core/internals/store"
 )
@@ -30,7 +31,7 @@ const batchSize = 32
 
 type deckSeed struct {
 	slug, name, source string
-	questions          []config.Question
+	questions          []question.Question
 }
 
 func main() {
@@ -70,12 +71,12 @@ func main() {
 }
 
 func loadSeeds(postsPath string) ([]deckSeed, error) {
-	byCat, err := config.LoadDeck()
+	byCat, err := store.LoadDeck()
 	if err != nil {
 		return nil, err
 	}
 	var seeds []deckSeed
-	for category, qs := range *byCat {
+	for category, qs := range byCat {
 		seeds = append(seeds, deckSeed{"builtin-" + slugify(category), category, "builtin", qs})
 	}
 
@@ -87,7 +88,7 @@ func loadSeeds(postsPath string) ([]deckSeed, error) {
 	if err != nil {
 		return nil, err
 	}
-	aita, err := config.ParseQuestions(data)
+	aita, err := question.ParseList(data)
 	if err != nil {
 		return nil, fmt.Errorf("parse %s: %w", postsPath, err)
 	}

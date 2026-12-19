@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/yomiAdenaike01/buzz-core/internals/config"
+	"github.com/yomiAdenaike01/buzz-core/internals/question"
 	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
 	"github.com/yomiAdenaike01/buzz-core/internals/store"
 )
@@ -30,11 +30,11 @@ var (
 )
 
 var validQuestionTypes = map[string]bool{
-	string(config.QuestionTypeAction):         true,
-	string(config.QuestionTypeVote):           true,
-	string(config.QuestionTypeWouldYouRather): true,
-	string(config.QuestionTypeAITA):           true,
-	string(config.QuestionTypeGuessMyAnswer):  true,
+	string(question.TypeAction):         true,
+	string(question.TypeVote):           true,
+	string(question.TypeWouldYouRather): true,
+	string(question.TypeAITA):           true,
+	string(question.TypeGuessMyAnswer):  true,
 }
 
 type CreateDeckRequest struct {
@@ -44,16 +44,16 @@ type CreateDeckRequest struct {
 }
 
 type CreateDeckResult struct {
-	DeckId     string            `json:"deckId"`
-	Name       string            `json:"name"`
-	Cached     bool              `json:"cached"`
-	Similarity float64           `json:"similarity,omitempty"`
-	MatchedOn  string            `json:"matchedOn,omitempty"`
-	Questions  []config.Question `json:"questions"`
+	DeckId     string              `json:"deckId"`
+	Name       string              `json:"name"`
+	Cached     bool                `json:"cached"`
+	Similarity float64             `json:"similarity,omitempty"`
+	MatchedOn  string              `json:"matchedOn,omitempty"`
+	Questions  []question.Question `json:"questions"`
 }
 
 type DeckService struct {
-	decks    *store.DeckStore
+	decks    *store.Decks
 	embedder serviceClients.EmbedClient
 }
 
@@ -105,7 +105,7 @@ func (s *DeckService) CreateDeck(ctx context.Context, req CreateDeckRequest) (Cr
 		return result, fmt.Errorf("cache lookup: %w", err)
 	}
 	if match != nil && match.Similarity >= cacheMinSimilarity {
-		deck, err := s.decks.GetDeck(ctx, match.DeckId)
+		deck, err := s.decks.Find(ctx, match.DeckId)
 		if err != nil {
 			return result, err
 		}
@@ -163,6 +163,6 @@ func deckName(description string) string {
 	return string([]rune(description)[:max-1]) + "…"
 }
 
-func NewDeckService(decks *store.DeckStore, embedder serviceClients.EmbedClient) *DeckService {
+func NewDecks(decks *store.Decks, embedder serviceClients.EmbedClient) *DeckService {
 	return &DeckService{decks: decks, embedder: embedder}
 }

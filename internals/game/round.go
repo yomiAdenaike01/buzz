@@ -1,13 +1,14 @@
 package game
 
 import (
+	"context"
 	"errors"
-	"log"
+	"log/slog"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/yomiAdenaike01/buzz-core/internals/config"
+	"github.com/yomiAdenaike01/buzz-core/internals/question"
 )
 
 var (
@@ -17,23 +18,19 @@ var (
 	errNotParticipant   = errors.New("player is not a participant")
 )
 
-// turn is a read-only snapshot of the question currently being asked.
 type turn struct {
 	askerId  string
-	question config.Question
+	question question.Question
 	endsAt   time.Time
 	index    int
-	// timed is false for questions that wait until everyone has answered (votes)
-	timed bool
+	timed    bool
 }
 
-// finishedQuestion is what a question ended with, used to build its result.
 type finishedQuestion struct {
-	question config.Question
+	question question.Question
 	answers  []answer
 }
 
-// activeQuestion is the state of the question being played. Only Round touches it, under r.mu.
 type activeQuestion struct {
 	turn
 	participants []string
@@ -53,22 +50,24 @@ func (q *activeQuestion) allAnswered() bool {
 	return true
 }
 
-// Round decides who asks next, which question comes next, and collects answers.
-// It never calls back into Game: every method returns what happened and Game decides what to do.
 type Round struct {
+	logger            *slog.Logger
 	mu                sync.Mutex
-	questionsSet      []config.Question
+	questionsSet      []question.Question
 	answeredQuestions map[string]struct{}
 	answeredPlayers   map[string]struct{}
-	waitingPlayers    map[string]struct{}
 	order             []string
 	turnIndex         int
 	duration          time.Duration
 	active            *activeQuestion
+	leaveQueue        pendingQueue[string]
+	ctx               context.Context
 }
 
-func NewRound(questionSet []config.Question, order []string, duration time.Duration) *Round {
+func NewRound(ctx context.Context, questionSet []question.Question, order []string, duration time.Duration) *Round {
 	return &Round{
+		ctx:               ctx,
+		leaveQueue:        newPendingQueue[string](),
 		questionsSet:      questionSet,
 		order:             slices.Clone(order),
 		answeredPlayers:   make(map[string]struct{}, len(order)),
@@ -77,19 +76,37 @@ func NewRound(questionSet []config.Question, order []string, duration time.Durat
 	}
 }
 
-// nextTurn picks the next asker and question and makes that question active.
-// It returns false when the round has no more askers or questions.
-func (r *Round) nextTurn() (turn, bool) {
+func (r *Round) consolidateQueues() (evicted pendingActionsResult[string]) {
+	r.mu.Lock()
+	evicted = r.leaveQueue.evict()
+	r.mu.Unlock()
+	removeActions, ok := evicted[actionKindRemove]
+	if len(evicted) == 0 || len(evicted[actionKindRemove]) == 0 || !ok {
+		return
+	}
+
+	for _, playerId := range removeActions {
+		r.removePlayer(playerId)
+	}
+	return
+}
+
+func (r *Round) nextTurn() (turn, bool, pendingActionsResult[string]) {
+	if r.ctx.Err() != nil {
+		return turn{}, false, nil
+	}
+	evicted := r.consolidateQueues()
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
 	askerId := r.nextAsker()
 	if askerId == "" {
-		return turn{}, false
+		return turn{}, false, nil
 	}
 	cfg := r.nextQuestion()
 	if cfg == nil {
-		return turn{}, false
+		return turn{}, false, nil
 	}
 
 	r.active = &activeQuestion{
@@ -103,10 +120,9 @@ func (r *Round) nextTurn() (turn, bool) {
 		participants: slices.Clone(r.order),
 		answers:      make([]answer, 0, len(r.order)),
 	}
-	return r.active.turn, true
+	return r.active.turn, true, evicted
 }
 
-// current returns the question being played, if it is still open.
 func (r *Round) current() (turn, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -116,14 +132,12 @@ func (r *Round) current() (turn, bool) {
 	return r.active.turn, true
 }
 
-// turnNumber identifies the current turn, so stale timers can be told apart.
 func (r *Round) turnNumber() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.turnIndex
 }
 
-// setEndsAt moves the open question's deadline, e.g. after a pause.
 func (r *Round) setEndsAt(t time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -132,8 +146,6 @@ func (r *Round) setEndsAt(t time.Time) {
 	}
 }
 
-// answer records a player's answer, replacing any earlier answer from them.
-// allAnswered is true once every participant has answered; the question stays open until close.
 func (r *Round) answer(a answer) (allAnswered bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -158,8 +170,6 @@ func (r *Round) answer(a answer) (allAnswered bool, err error) {
 	return q.allAnswered(), nil
 }
 
-// close ends the open question and returns what it finished with.
-// It returns false if there is no open question, so only one caller ever finishes a question.
 func (r *Round) close() (finishedQuestion, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -181,7 +191,15 @@ func (r *Round) addPlayer(playerId string) {
 	}
 }
 
-// removePlayer drops the player from the rotation and the open question.
+func (r *Round) queueRemovePlayer(playerId string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.leaveQueue.enqueue(pendingAction[string]{
+		value: playerId,
+		kind:  actionKindRemove,
+	})
+}
+
 func (r *Round) removePlayer(playerId string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -198,7 +216,6 @@ func (r *Round) removePlayer(playerId string) bool {
 	return true
 }
 
-// nextAsker must be called with r.mu held.
 func (r *Round) nextAsker() string {
 	if len(r.answeredPlayers) >= len(r.order) {
 		r.answeredPlayers = make(map[string]struct{}, len(r.order))
@@ -213,8 +230,7 @@ func (r *Round) nextAsker() string {
 	return ""
 }
 
-// nextQuestion must be called with r.mu held.
-func (r *Round) nextQuestion() config.Question {
+func (r *Round) nextQuestion() question.Question {
 	playersCount := len(r.order)
 	for _, q := range r.questionsSet {
 		id := q.GetId()
@@ -223,7 +239,11 @@ func (r *Round) nextQuestion() config.Question {
 		}
 		r.answeredQuestions[id] = struct{}{}
 		if !q.CanPlayWith(playersCount) {
-			log.Printf("[Round.nextQuestion] skipping questionId=%s minPlayers=%d players=%d", id, q.GetMinPlayers(), playersCount)
+			r.logger.Debug("skipping question",
+				slog.String("id", id),
+				slog.Int("min-players", q.GetMinPlayers()),
+				slog.Int("players-count", playersCount),
+			)
 			continue
 		}
 		return q

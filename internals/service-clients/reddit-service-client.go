@@ -1,6 +1,7 @@
 package serviceClients
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,10 +60,10 @@ func isAITAStory(p Post) bool {
 	return true
 }
 
-func (r *RedditServiceClient) GetPopularSubredditPosts(subreddit string, limit int) ([]Post, error) {
+func (r *RedditServiceClient) GetPopularSubredditPosts(ctx context.Context, subreddit string, limit int) ([]Post, error) {
 	log.Printf("[GetPopularSubredditPosts] Fetching numPosts=%d posts from subreddit=%s", limit, subreddit)
 	url := fmt.Sprintf("https://www.reddit.com/r/%s/hot.json?limit=%d", subreddit, limit)
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	req.Header.Set("User-Agent", "linux:com.yomi.redditfetch:1.0.0 (by /u/yourname)")
 	req.Header.Set("Accept", "application/json")
 	if err != nil {

@@ -1246,5 +1246,327 @@
       "minPlayers": 2,
       "rare": true
     }
+  ],
+  "Fight or Let It Slide": [
+    {
+      "id": "fight-or-let-it-slide-001",
+      "text": "A female friend sits on my lap for a group photo. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-002",
+      "text": "My ex has been messaging me. I leave her on read but never tell you. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-003",
+      "text": "A coworker calls me her \"work boyfriend\". Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-004",
+      "text": "I make friends with a girl at a party and we follow each other on our socials. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-005",
+      "text": "I cancel our date because my girl best friend needs me. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-006",
+      "text": "I still have photos of my ex on my phone in a hidden album. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-007",
+      "text": "I like my ex's new post. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-008",
+      "text": "I go through your phone while you're in the shower. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-009",
+      "text": "I text someone at 2am and say it was \"just a meme\". Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-010",
+      "text": "I tell my mum about our argument before I talk to you about it. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-011",
+      "text": "I go on holiday with my friends during your birthday week. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-012",
+      "text": "I eat the leftovers you were saving for tomorrow. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-013",
+      "text": "I use your toothbrush because I forgot mine. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-014",
+      "text": "I post a picture of my friends but not one of us. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-015",
+      "text": "I still follow my ex on Instagram. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-016",
+      "text": "I go to a strip club for my friend's stag do. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-017",
+      "text": "I have a nickname for someone else that I don't use for you. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-018",
+      "text": "I share our relationship problems with the group chat. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-019",
+      "text": "I watch the next episode of our show without you. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-020",
+      "text": "I tell you I'm five minutes away when I haven't left the house. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-021",
+      "text": "I forget our anniversary but remember my friend's birthday. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-022",
+      "text": "My best friend knows something about me that you don't. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-023",
+      "text": "I comment a fire emoji on someone's gym selfie. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-024",
+      "text": "I keep a gift my ex gave me and still use it. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-025",
+      "text": "I say \"I'm fine\" and then sulk for the rest of the night. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-026",
+      "text": "I invite my ex to my birthday party. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-027",
+      "text": "I spend £300 on trainers without mentioning it. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-028",
+      "text": "I rate a celebrity higher than you out loud. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-029",
+      "text": "I keep my location off so you can't see where I am. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-030",
+      "text": "I take a phone call from my ex and go into another room. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-031",
+      "text": "I mute your Instagram stories. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-032",
+      "text": "I tell my friends something you told me in confidence. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-033",
+      "text": "I fall asleep while you're telling me about your day. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-034",
+      "text": "My screen time shows four hours on dating apps \"just to see\". Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-035",
+      "text": "I go to the gym with someone I'm attracted to every week. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-036",
+      "text": "I give my number to someone on a night out \"to be polite\". Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-037",
+      "text": "I swipe on a dating app as a joke with my friends. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-038",
+      "text": "I flirt with the waiter to get a free dessert. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-039",
+      "text": "I tell someone at a party I'm single as a joke. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    },
+    {
+      "id": "fight-or-let-it-slide-040",
+      "text": "I spend the whole weekend gaming and ignore your texts. Fight or let it slide?",
+      "category": "Fight or Let It Slide",
+      "questionType": "would_you_rather",
+      "minPlayers": 2,
+      "rare": false
+    }
   ]
 }

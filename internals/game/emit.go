@@ -34,7 +34,7 @@ func (g *Game) emitQuestionResult(fq finishedQuestion) {
 	})
 }
 
-func (g *Game) emitPlayerDrinks(playerId string) {
+func (g *Game) emitPlayerFails(playerId string) {
 	player, ok := g.GetPlayers()[playerId]
 	if !ok {
 		return
@@ -49,18 +49,12 @@ func (g *Game) emitPlayerDrinks(playerId string) {
 	})
 }
 
-func (g *Game) emitNewPlayerJoined(newPlayerDetails PlayerDetails) {
+func (g *Game) emitJoinSuccess(newPlayerDetails PlayerDetails) {
 	g.emit(gameMessage{
 		MessageType: MessageTypeUserJoined,
 		Content:     utils.MustJSON(newPlayerDetails),
 		SentFrom:    newPlayerDetails.Id,
 		Dest:        DestNotSender,
-	})
-
-	g.sendNotification(map[string]string{
-		"Message": fmt.Sprintf("%s has joined %s", newPlayerDetails.Name, g.Name),
-		"Title":   "New player joined",
-		"To":      g.OwnerId,
 	})
 }
 
@@ -73,7 +67,7 @@ func (g *Game) emit(msg gameMessage) {
 
 }
 
-func (g *Game) emitPlayerLeft(pids []string) {
+func (g *Game) emitManyPlayersLeft(pids []string) {
 	g.emit(gameMessage{
 		MessageType: MessageTypePlayerRemoved,
 		Dest:        DestNotSender,
@@ -82,4 +76,18 @@ func (g *Game) emitPlayerLeft(pids []string) {
 			"players_removed": pids,
 		}),
 	})
+}
+
+func (g *Game) emitLeaveConfirmations(removedPlayers []string) {
+	playersMap := g.GetPlayers()
+	log.Printf("removed players,  %+v", removedPlayers)
+	for _, player := range removedPlayers {
+		if _, ok := playersMap[player]; !ok {
+			continue
+		}
+		playerConnection := playersMap[player]
+		sendLeaveConfirmation(playerConnection)
+
+	}
+	g.emitManyPlayersLeft(removedPlayers)
 }

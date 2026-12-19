@@ -6,7 +6,7 @@ import (
 
 // Messages for a single player. Messages for many players go through g.emit (see emit.go).
 
-func (g *Game) sendConnectSuccess(p *Player) {
+func (g *Game) sendJoinSuccess(p *Player) {
 	msgType := MessageGameCreatedSuccess
 	if p.Id != g.OwnerId {
 		msgType = MessageGameConnectSuccess

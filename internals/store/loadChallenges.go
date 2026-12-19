@@ -5,13 +5,13 @@ import (
 	"errors"
 	"math/big"
 
-	"github.com/yomiAdenaike01/buzz-core/internals/config"
+	"github.com/yomiAdenaike01/buzz-core/internals/question"
 )
 
 // sampleQuestions picks up to maxQuestions/2 random questions per category for the default deck.
-func sampleQuestions(questionsByCat map[string][]config.Question) ([]config.Question, error) {
+func sampleQuestions(questionsByCat map[string][]question.Question) ([]question.Question, error) {
 	maxQuestions := 80
-	questionSet := make([]config.Question, 0, maxQuestions)
+	questionSet := make([]question.Question, 0, maxQuestions)
 	seenQuestions := make(map[string]struct{}, maxQuestions)
 	for _, questionsList := range questionsByCat {
 		if len(questionsList) == 0 {
