@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -118,9 +119,8 @@ func (h *Handlers) Join(w http.ResponseWriter, r *http.Request) {
 	gameInstance.Connect(game.BaseNewPlayerInput{
 		Connection: conn,
 		PlayerDetails: game.PlayerDetails{
-			Id:                state.PlayerId,
-			Name:              state.Name,
-			NotificationToken: state.Token,
+			Id:   state.PlayerId,
+			Name: state.Name,
 		},
 	})
 }
@@ -143,7 +143,7 @@ func (h *Handlers) NewGame(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[handlers.HandleCreateGame] Creating game name=%s deck=%s", input.Name, input.DeckId)
 	playerId := uuid.NewString()
-	gameInstance, err := h.lobby.NewGame(r.Context(), game.NewGameInput{
+	gameInstance, err := h.lobby.NewGame(context.Background(), game.NewGameInput{
 		Name:    input.Name,
 		OwnerId: playerId,
 	}, input.DeckId)

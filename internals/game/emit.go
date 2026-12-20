@@ -60,7 +60,7 @@ func (g *Game) emitJoinSuccess(newPlayerDetails PlayerDetails) {
 
 func (g *Game) emit(msg gameMessage) {
 	select {
-	case g.Out <- msg:
+	case g.out <- msg:
 	case <-time.After(constants.MAX_EMIT_TIMEOUT):
 		log.Println("emit timeout; dropping message type:", msg.MessageType)
 	}
@@ -85,8 +85,7 @@ func (g *Game) emitLeaveConfirmations(removedPlayers []string) {
 		if _, ok := playersMap[player]; !ok {
 			continue
 		}
-		playerConnection := playersMap[player]
-		sendLeaveConfirmation(playerConnection)
+		sendLeaveConfirmation(g.getPeer(player))
 
 	}
 	g.emitManyPlayersLeft(removedPlayers)

@@ -6,20 +6,21 @@ import (
 
 // Messages for a single player. Messages for many players go through g.emit (see emit.go).
 
-func (g *Game) sendJoinSuccess(p *Player) {
+func (g *Game) sendJoinSuccess(playerId string) {
 	msgType := MessageGameCreatedSuccess
-	if p.Id != g.OwnerId {
+	if playerId != g.OwnerId {
 		msgType = MessageGameConnectSuccess
 	}
-	p.send(gameMessage{
+	g.hub.in <- gameMessage{
 		SentFrom:    SentFromGame,
-		Dest:        p.Id,
+		Dest:        g.getPeerId(playerId),
 		MessageType: msgType,
 		Content:     toGameJSON(g),
-	})
+	}
 }
 
-func sendCatchUpQuestion(p *Player, t turn) {
+func sendCatchUpQuestion(p *peer, t turn) {
+
 	p.sendTo(MessageTypeGameAskQuestion, map[string]any{
 		"player_id":      t.askerId,
 		"question":       t.question,
@@ -29,14 +30,14 @@ func sendCatchUpQuestion(p *Player, t turn) {
 	})
 }
 
-func sendWaitForNextRound(p *Player, until time.Duration) {
+func sendWaitForNextRound(p *peer, until time.Duration) {
 	p.sendTo(MessageGameWaitTillNextRound, map[string]any{
 		"type":  "WAITING",
 		"until": until.Milliseconds(),
 	})
 }
 
-func sendCannotLeaveOwner(p *Player) {
+func sendCannotLeaveOwner(p *peer) {
 	p.sendTo(MessageCannotLeave, map[string]any{
 		"message": "You are an owner",
 		"suggested_action": map[string]any{
@@ -45,7 +46,7 @@ func sendCannotLeaveOwner(p *Player) {
 	})
 }
 
-func sendCannotLeaveActive(p *Player, roundEndsAt time.Time) {
+func sendCannotLeaveActive(p *peer, roundEndsAt time.Time) {
 	p.sendTo(MessageCannotLeave, map[string]any{
 		"message": "you cannot leave as your are active in a round",
 		"suggested_action": map[string]any{
@@ -55,13 +56,13 @@ func sendCannotLeaveActive(p *Player, roundEndsAt time.Time) {
 	})
 }
 
-func sendRemoveFailed(p *Player) {
+func sendRemoveFailed(p *peer) {
 	p.sendTo(MessageTypeFailedToRemove, map[string]any{
 		"message": "failed to remove, please try again later",
 	})
 }
 
-func sendLeaveConfirmation(p *Player) {
+func sendLeaveConfirmation(p *peer) {
 	p.sendTo(MessageTypeLeave, map[string]any{
 		"success": true,
 	})

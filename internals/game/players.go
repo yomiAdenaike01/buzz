@@ -1,6 +1,7 @@
 package game
 
 import (
+	"errors"
 	"maps"
 	"sync"
 
@@ -9,23 +10,72 @@ import (
 
 type players struct {
 	mu    sync.Mutex
-	store map[string]*Player
+	store map[string]PlayerDetails
 }
 
-func (p *players) New(name string) string {
-	id := uuid.NewString()
-	return id
-}
-func (p *players) GetAll() map[string]*Player {
+func (p *players) close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	snap := make(map[string]*Player, len(p.store))
+	p.store = nil
+}
+
+func (p *players) remove(id string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.store[id]; !ok {
+		return false
+	}
+	delete(p.store, id)
+	return true
+}
+func (p *players) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.store)
+}
+
+type newPlayerInput struct {
+	PeerId string
+	Name   string
+}
+
+func (p *players) New(input newPlayerInput) (PlayerDetails, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	id := uuid.NewString()
+	for _, details := range p.store {
+		if details.Name != input.Name {
+			continue
+		}
+		return PlayerDetails{}, errors.New("duplicate player")
+	}
+	player := PlayerDetails{
+		Id:     id,
+		Name:   input.Name,
+		PeerId: input.PeerId,
+	}
+	p.store[id] = player
+	return player, nil
+}
+func (p *players) get(id string) (PlayerDetails, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	player, ok := p.store[id]
+	if !ok {
+		return PlayerDetails{}, false
+	}
+	return player, true
+}
+func (p *players) GetAll() map[string]PlayerDetails {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	snap := make(map[string]PlayerDetails, len(p.store))
 	maps.Copy(snap, p.store)
 	return snap
 }
 
 func newPlayers() *players {
 	return &players{
-		store: map[string]*Player{},
+		store: map[string]PlayerDetails{},
 	}
 }
