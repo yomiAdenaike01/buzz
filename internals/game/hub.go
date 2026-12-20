@@ -14,7 +14,6 @@ import (
 type hub struct {
 	logger      *slog.Logger
 	id          string
-	handler     func(msg gameMessage)
 	ctx         context.Context
 	connections map[string]*peer
 	in          chan gameMessage
@@ -24,10 +23,20 @@ type hub struct {
 }
 
 func (h *hub) broadcast(msg gameMessage) error {
+	h.logger.Debug("broadcasting message", slog.Any("destination", msg.Dest))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	for _, peer := range h.connections {
 		if msg.Dest == DestNotSender && peer.id == msg.SentFrom {
+			h.logger.Debug("skipping send",
+				slog.String("dest", msg.Dest),
+				slog.String("peer-id", peer.id),
+				slog.String("sent-from", msg.SentFrom),
+			)
 			continue
 		}
+
 		if err := peer.send(msg); err != nil {
 			if err := peer.close(); err != nil {
 				return err
@@ -47,7 +56,6 @@ func (h *hub) getPeer(id string) *peer {
 	return peer
 }
 func (h *hub) foward(msg gameMessage) error {
-	h.logger.Debug("fowarding message", slog.Any("message", msg))
 	if h.ctx.Err() != nil {
 		return h.ctx.Err()
 	}
@@ -92,30 +100,14 @@ func (h *hub) read() {
 	}
 }
 
-func (h *hub) write() {
-	h.logger.Debug("starting write loop")
-	for {
-		select {
-		case <-h.ctx.Done():
-			return
-		case msg := <-h.out:
-			h.handler(msg)
-		}
-	}
-}
-
 func (h *hub) subscribe(connection *websocket.Conn) *peer {
-	peer := newPeer(h.logger, h.in, h.ctx, connection)
+	peer := newPeer(h.logger, h.out, h.ctx, connection)
 	h.mu.Lock()
 	h.connections[peer.id] = peer
 	h.mu.Unlock()
 	h.logger.Debug("successfully registered peer", slog.String("peer-id", peer.id))
 	return peer
 }
-func (h *hub) Handler(handler func(g gameMessage)) {
-	h.handler = handler
-}
-
 func (h *hub) destory() bool {
 	h.once.Do(func() {
 		timeout, cancel := context.WithTimeout(context.Background(), time.Second*30)
@@ -164,7 +156,6 @@ func newHub(ctx context.Context, out chan gameMessage) (h *hub) {
 	logger.Debug("creating new hub")
 	h = &hub{
 		logger:      logger,
-		handler:     nil,
 		ctx:         ctx,
 		connections: map[string]*peer{},
 		out:         out,
@@ -174,7 +165,6 @@ func newHub(ctx context.Context, out chan gameMessage) (h *hub) {
 	}
 
 	go h.read()
-	go h.write()
 	go h.waitForDestory()
 	return
 }

@@ -368,8 +368,9 @@ func (g *Game) GetPlayers() map[string]PlayerDetails {
 func (g *Game) Connect(input BaseNewPlayerInput) PlayerDetails {
 	peer := g.hub.subscribe(input.Connection)
 	player, err := g.players.New(newPlayerInput{
-		PeerId: peer.id,
-		Name:   input.Name,
+		PeerId:   peer.id,
+		Name:     input.Name,
+		PlayerId: input.PlayerDetails.Id,
 	})
 	if err != nil {
 		g.logger.Error("failed to add new player", slog.Any("err", err))
@@ -680,7 +681,6 @@ func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)
 		cancel:       cancel,
 		removalQueue: make(map[string]bool, 5),
 	}
-	g.hub.Handler(g.handleIncomingMessage)
 
 	logger.Info("game created",
 		slog.String("name", input.Name),

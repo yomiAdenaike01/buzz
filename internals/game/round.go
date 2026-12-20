@@ -66,6 +66,7 @@ type Round struct {
 
 func NewRound(ctx context.Context, questionSet []question.Question, order []string, duration time.Duration) *Round {
 	return &Round{
+		logger:            slog.Default(),
 		ctx:               ctx,
 		leaveQueue:        newPendingQueue[string](),
 		questionsSet:      questionSet,

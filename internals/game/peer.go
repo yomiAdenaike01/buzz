@@ -89,6 +89,7 @@ func (p *peer) sendTo(msgType messageType, content any) bool {
 	return true
 }
 func (p *peer) send(msg gameMessage) error {
+	p.logger.Debug("sending message to peer", slog.String("message-type", msg.MessageType))
 	timeout, cancel := context.WithTimeout(p.ctx, time.Second*10)
 	defer cancel()
 

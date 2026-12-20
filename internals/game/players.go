@@ -2,6 +2,7 @@ package game
 
 import (
 	"errors"
+	"log/slog"
 	"maps"
 	"sync"
 
@@ -35,19 +36,25 @@ func (p *players) count() int {
 }
 
 type newPlayerInput struct {
-	PeerId string
-	Name   string
+	PeerId   string
+	Name     string
+	PlayerId string
 }
 
 func (p *players) New(input newPlayerInput) (PlayerDetails, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	id := uuid.NewString()
+	id := input.PlayerId
+
 	for _, details := range p.store {
 		if details.Name != input.Name {
 			continue
 		}
 		return PlayerDetails{}, errors.New("duplicate player")
+	}
+	if id == "" {
+		slog.Debug("id not set creating player id")
+		id = uuid.NewString()
 	}
 	player := PlayerDetails{
 		Id:     id,
