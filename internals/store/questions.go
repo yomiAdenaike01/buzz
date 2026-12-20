@@ -80,15 +80,11 @@ func NewQuestions(ctx context.Context, cfg config.AppConfig) (*Questions, error)
 	if err != nil {
 		return nil, err
 	}
-	db, err := NewDb(ctx, cfg.DATABASE_URL)
-	if err != nil {
-		logger.Error("failed to load db", slog.Any("err", err))
-		return nil, nil
-	}
+
 	return &Questions{
 		config:       cfg,
 		logger:       logger,
 		questionsSet: questions,
-		db:           db,
+		db:           nil,
 	}, nil
 }
