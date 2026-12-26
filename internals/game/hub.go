@@ -100,12 +100,39 @@ func (h *hub) read() {
 	}
 }
 
-func (h *hub) subscribe(connection *websocket.Conn) *peer {
-	peer := newPeer(h.logger, h.out, h.ctx, connection)
+func (h *hub) findOrCreatePeer(deviceId string, connection *websocket.Conn) (p *peer, exists bool) {
 	h.mu.Lock()
-	h.connections[peer.id] = peer
-	h.mu.Unlock()
-	h.logger.Debug("successfully registered peer", slog.String("peer-id", peer.id))
+	defer h.mu.Unlock()
+	for _, peer := range h.connections {
+		if peer.deviceId != deviceId {
+			continue
+		}
+		p = peer
+		return p, true
+
+	}
+	if p == nil {
+		p = newPeer(newPeerInput{
+			logger:     h.logger,
+			ctx:        h.ctx,
+			connection: connection,
+			outbox:     h.out,
+			deviceId:   deviceId,
+		})
+		return p, false
+	}
+	return
+}
+func (h *hub) subscribe(deviceId string, connection *websocket.Conn) *peer {
+	peer, exists := h.findOrCreatePeer(deviceId, connection)
+	if !exists {
+		h.mu.Lock()
+		h.connections[peer.id] = peer
+		h.mu.Unlock()
+		h.logger.Debug("successfully registered peer", slog.String("peer-id", peer.id))
+	}
+
+	h.logger.Debug("reonnected peer", slog.String("peer-id", peer.id))
 	return peer
 }
 func (h *hub) destory() bool {

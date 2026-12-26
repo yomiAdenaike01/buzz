@@ -21,6 +21,7 @@ func (g *Game) emitQuestion(t turn) {
 			"ends_at_ms":     t.endsAt.UnixMilli(),
 			"game_now_ms":    time.Now().UnixMilli(),
 			"question_index": t.index,
+			"next_player_id": utils.NonNilStr(t.nextPlayerId),
 		})})
 }
 

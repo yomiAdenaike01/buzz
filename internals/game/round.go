@@ -3,6 +3,7 @@ package game
 import (
 	"context"
 	"errors"
+	"log"
 	"log/slog"
 	"slices"
 	"sync"
@@ -19,11 +20,12 @@ var (
 )
 
 type turn struct {
-	askerId  string
-	question question.Question
-	endsAt   time.Time
-	index    int
-	timed    bool
+	askerId      string
+	question     question.Question
+	endsAt       time.Time
+	index        int
+	timed        bool
+	nextPlayerId string
 }
 
 type finishedQuestion struct {
@@ -51,6 +53,7 @@ func (q *activeQuestion) allAnswered() bool {
 }
 
 type Round struct {
+	turnHistory       []turn
 	logger            *slog.Logger
 	mu                sync.Mutex
 	questionsSet      []question.Question
@@ -66,6 +69,7 @@ type Round struct {
 
 func NewRound(ctx context.Context, questionSet []question.Question, order []string, duration time.Duration) *Round {
 	return &Round{
+		turnHistory:       []turn{},
 		logger:            slog.Default(),
 		ctx:               ctx,
 		leaveQueue:        newPendingQueue[string](),
@@ -92,9 +96,29 @@ func (r *Round) consolidateQueues() (evicted pendingActionsResult[string]) {
 	return
 }
 
+func getNextPlayerId(r *Round, currentAskerId string) (nextPlayerId string) {
+	if len(r.order) < 3 {
+		return
+	}
+	for _, player := range r.order {
+		_, ok := r.answeredPlayers[player]
+		if !ok {
+			nextPlayerId = player
+			return
+		}
+	}
+	if nextPlayerId == "" {
+		nextPlayerId = r.order[0]
+	}
+	return
+}
+
 func (r *Round) nextTurn() (turn, bool, pendingActionsResult[string]) {
 	if r.ctx.Err() != nil {
 		return turn{}, false, nil
+	}
+	if r.active != nil && r.active.turn.askerId != "" {
+		r.turnHistory = append(r.turnHistory, r.active.turn)
 	}
 	evicted := r.consolidateQueues()
 
@@ -102,6 +126,7 @@ func (r *Round) nextTurn() (turn, bool, pendingActionsResult[string]) {
 	defer r.mu.Unlock()
 
 	askerId := r.nextAsker()
+	log.Println("askerId", askerId)
 	if askerId == "" {
 		return turn{}, false, nil
 	}
@@ -109,17 +134,21 @@ func (r *Round) nextTurn() (turn, bool, pendingActionsResult[string]) {
 	if cfg == nil {
 		return turn{}, false, nil
 	}
+	order := slices.Clone(r.order)
+	nextPlayerId := getNextPlayerId(r, askerId)
 
+	log.Println("nextPlayerId", nextPlayerId)
 	r.active = &activeQuestion{
 		turn: turn{
-			askerId:  askerId,
-			question: cfg,
-			endsAt:   time.Now().Add(r.duration),
-			index:    r.turnIndex,
-			timed:    !cfg.CanVote(),
+			askerId:      askerId,
+			question:     cfg,
+			endsAt:       time.Now().Add(r.duration),
+			index:        r.turnIndex,
+			timed:        !cfg.CanVote(),
+			nextPlayerId: nextPlayerId,
 		},
-		participants: slices.Clone(r.order),
-		answers:      make([]answer, 0, len(r.order)),
+		participants: slices.Clone(order),
+		answers:      make([]answer, 0, len(order)),
 	}
 	return r.active.turn, true, evicted
 }

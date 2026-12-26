@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/yomiAdenaike01/buzz-core/internals/game"
@@ -24,6 +25,7 @@ type ConnectState struct {
 	Token    string `json:"token"`
 	PlayerId string `json:"playerId"`
 	Id       string `json:"id"`
+	DeviceId string `json:"deviceId"`
 }
 
 type Handlers struct {
@@ -94,18 +96,14 @@ func (h *Handlers) Join(w http.ResponseWriter, r *http.Request) {
 	}
 
 	log.Printf("[handlers.HandleConnectToGame] Attempting to connect to game=%s", state.Id)
-	var gameInstance *game.Game
-
-	if state.Id != "" {
-		gameInstance = h.lobby.FindGameById(state.Id)
-	}
-	if state.Code != "" {
-		gameInstance = h.lobby.FindGameByShortCode(state.Code)
-	}
+	lobby := h.lobby.Find(services.FindLobbyInput{
+		Id:   state.Id,
+		Code: state.Code,
+	})
 
 	log.Printf("[handlers.HandleConnectToGame] Found game by id=%s", state.Id)
 
-	if gameInstance == nil {
+	if lobby == nil {
 		web.Err(w, http.StatusNotFound, "failed to find game")
 		return
 	}
@@ -116,11 +114,12 @@ func (h *Handlers) Join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	gameInstance.Connect(game.BaseNewPlayerInput{
+	lobby.Connect(game.BaseNewPlayerInput{
 		Connection: conn,
 		PlayerDetails: game.PlayerDetails{
-			Id:   state.PlayerId,
-			Name: state.Name,
+			Id:       state.PlayerId,
+			Name:     state.Name,
+			DeviceId: state.DeviceId,
 		},
 	})
 }
@@ -173,6 +172,55 @@ func (h *Handlers) HandleGetPrompts(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(rawQuestions)
+}
+
+type reconnect struct {
+	query url.Values
+}
+
+func (h *Handlers) Reconnect(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+
+	playerId := query.Get("playerId")
+	gameId := query.Get("id")
+	playerType := query.Get("playerType")
+	code := query.Get("code")
+	deviceId := query.Get("deviceId")
+	if code == "" && gameId == "" {
+		web.Err(w, http.StatusBadRequest, "required properties are missing")
+	}
+	if playerId == "" || !slices.Contains([]string{"owner", "player"}, playerType) {
+		web.Err(w, http.StatusBadRequest, "required properties are missing")
+		return
+	}
+	game := h.lobby.Find(services.FindLobbyInput{
+		Id:   gameId,
+		Code: code,
+	})
+	if game == nil {
+		web.Err(w, http.StatusNotFound, "game not found")
+		return
+	}
+	players := game.GetPlayers()
+	player, ok := players[playerId]
+	if !ok {
+		web.Err(w, http.StatusNotFound, "failed to find player in game")
+		return
+	}
+
+	if player.DeviceId != deviceId {
+		web.Err(w, http.StatusNotFound, "failed to find player in game")
+		return
+	}
+
+	web.Ok(w, map[string]any{
+		"code":      game.Shortcode,
+		"player_id": playerId,
+		"id":        game.Id,
+		"role":      playerType,
+		"name":      game.Name,
+	})
+
 }
 
 func (h *Handlers) IsHealthy(w http.ResponseWriter, r *http.Request) {

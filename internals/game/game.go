@@ -33,30 +33,28 @@ type gameEvent struct {
 	turn int
 }
 type Game struct {
-	hub           *hub
-	players       *players
-	logger        *slog.Logger
-	Name          string                 `json:"name"`
-	pauseState    *pause                 `json:"-"`
-	Id            string                 `json:"id"`
-	Players       map[string]*Player     `json:"players"`
-	CurrentRound  int                    `json:"current_round"`
-	QuestionSet   []question.Question    `json:"questions"`
-	DateCreated   time.Time              `json:"date_created"`
-	Status        constants.GAME_STATUS  `json:"status"`
-	out           chan gameMessage       `json:"-"`
-	mu            sync.RWMutex           `json:"-"`
-	OwnerId       string                 `json:"owner_id"`
-	Shortcode     string                 `json:"shortcode"`
-	timer         *time.Timer            `json:"-"`
-	loadOnce      sync.Once              `json:"-"`
-	In            chan gameMessage       `json:"-"`
-	events        chan gameEvent         `json:"-"`
-	round         *Round                 `json:"-"`
-	notifications chan map[string]string `json:"-"`
-	ctx           context.Context        `json:"-"`
-	cancel        context.CancelFunc     `json:"-"`
-	removalQueue  map[string]bool        `json:"-"`
+	hub          *hub
+	players      *players
+	logger       *slog.Logger
+	Name         string                `json:"name"`
+	pauseState   *pause                `json:"-"`
+	Id           string                `json:"id"`
+	Players      map[string]*Player    `json:"players"`
+	CurrentRound int                   `json:"current_round"`
+	QuestionSet  []question.Question   `json:"questions"`
+	DateCreated  time.Time             `json:"date_created"`
+	Status       constants.GAME_STATUS `json:"status"`
+	out          chan gameMessage      `json:"-"`
+	mu           sync.RWMutex          `json:"-"`
+	OwnerId      string                `json:"owner_id"`
+	Shortcode    string                `json:"shortcode"`
+	timer        *time.Timer           `json:"-"`
+	In           chan gameMessage      `json:"-"`
+	events       chan gameEvent        `json:"-"`
+	round        *Round                `json:"-"`
+	ctx          context.Context       `json:"-"`
+	cancel       context.CancelFunc    `json:"-"`
+	removalQueue map[string]bool       `json:"-"`
 }
 
 const (
@@ -79,10 +77,6 @@ type GamePayload struct {
 	Status       constants.GAME_STATUS `json:"status"`
 	OwnerId      string                `json:"owner_id"`
 	Shortcode    string                `json:"short_code"`
-}
-
-func (g *Game) OnNotification() <-chan map[string]string {
-	return g.notifications
 }
 
 func (g *Game) Stop() error {
@@ -157,8 +151,6 @@ func (g *Game) getRound() *Round {
 	return g.round
 }
 
-// closeQuestion ends the open question and shows its result, then counts down to the next one.
-// Does nothing if the question was already closed, so it is safe to call from every path.
 func (g *Game) closeQuestion() {
 	round := g.getRound()
 	if round == nil {
@@ -178,8 +170,6 @@ func (g *Game) closeQuestion() {
 	g.advanceTurnAfterCountdown()
 }
 
-// onQuestionTimeout runs when the question's time runs out. If anyone answered,
-// the question is closed with whatever answers it has; otherwise the game moves on.
 func (g *Game) onQuestionTimeout() {
 	round := g.getRound()
 	if round == nil {
@@ -205,6 +195,26 @@ func (g *Game) onQuestionTimeout() {
 	g.advanceTurnAfterCountdown()
 }
 
+func (g *Game) removePlayers(players []string) {
+	existingPlayers := g.GetPlayers()
+	nextOwner := decideOwner{
+		remove:   players,
+		existing: existingPlayers,
+	}
+	newOwner := nextOwner.next()
+	if newOwner == "" {
+		// close game
+		return
+	}
+	g.setOwnerAndNotify(newOwner)
+	g.emitLeaveConfirmations(players)
+	for _, playerId := range players {
+		g.players.remove(playerId)
+		g.hub.remove(g.getPeerId(playerId))
+	}
+
+}
+
 func (g *Game) nextQuestion() bool {
 	g.logger.Debug("processing next question")
 	round := g.getRound()
@@ -217,14 +227,8 @@ func (g *Game) nextQuestion() bool {
 		g.logger.Warn("failed to iterate next turn", slog.Int("turn", round.turnNumber()))
 	}
 	playersToRemove, ok := betweenTurnChanges[actionKindRemove]
-	if ok && len(playersToRemove) > 0 {
-		g.logger.Info("removing queued players between turns", slog.Any("player_ids", playersToRemove))
-		g.emitLeaveConfirmations(playersToRemove)
-		for _, playerId := range playersToRemove {
-			g.players.remove(playerId)
-			g.hub.remove(g.getPeerId(playerId))
-		}
-
+	if ok {
+		g.removePlayers(playersToRemove)
 	}
 
 	g.logger.Info("asking question",
@@ -252,7 +256,6 @@ func (g *Game) stopTimer() {
 	}
 }
 
-// resetTimer replaces any pending timer with one that posts kind to the loop after d.
 func (g *Game) resetTimer(d time.Duration, kind gameEventType) {
 	ev := gameEvent{kind: kind, turn: -1}
 	if round := g.getRound(); round != nil {
@@ -281,7 +284,6 @@ func (g *Game) resetTimer(d time.Duration, kind gameEventType) {
 	})
 }
 
-// questionResult works out a finished question's result. Only this differs between question types.
 func questionResult(fq finishedQuestion) (messageType, any) {
 	switch fq.question.GetQuestionType() {
 	case question.TypeVote:
@@ -300,7 +302,6 @@ func questionResult(fq finishedQuestion) (messageType, any) {
 	}
 }
 
-// advanceTurn asks the next question, or stops the timer if the round is over.
 func (g *Game) advanceTurn() {
 	if !g.nextQuestion() {
 		g.logger.Info("no further questions, round over")
@@ -309,7 +310,6 @@ func (g *Game) advanceTurn() {
 	}
 }
 
-// advanceTurnAfterCountdown tells players when the next question starts and asks it then.
 func (g *Game) advanceTurnAfterCountdown() {
 	now := time.Now()
 	g.logger.Info("next question countdown started", slog.Duration("delay", nextQuestionDelay))
@@ -366,16 +366,16 @@ func (g *Game) GetPlayers() map[string]PlayerDetails {
 }
 
 func (g *Game) Connect(input BaseNewPlayerInput) PlayerDetails {
-	peer := g.hub.subscribe(input.Connection)
-	player, err := g.players.New(newPlayerInput{
+	peer := g.hub.subscribe(input.DeviceId, input.Connection)
+	player, err := g.players.findOrCreate(inputFindOrCreate{
 		PeerId:   peer.id,
 		Name:     input.Name,
 		PlayerId: input.PlayerDetails.Id,
+		DeviceId: input.DeviceId,
 	})
 	if err != nil {
 		g.logger.Error("failed to add new player", slog.Any("err", err))
 	}
-	// assign new player
 
 	isOwner := player.Id == g.OwnerId
 
@@ -387,7 +387,6 @@ func (g *Game) Connect(input BaseNewPlayerInput) PlayerDetails {
 	)
 
 	if !isOwner {
-		// alert users on new user joined
 		g.emitJoinSuccess(player)
 	}
 
@@ -444,7 +443,6 @@ func (g *Game) answerQuestion(msg gameMessage) {
 	g.recordAnswer(msg.SentFrom, a)
 }
 
-// submitVote records a vote as an answer on the active question.
 func (g *Game) submitVote(msg gameMessage) {
 	v, err := parseVote(msg.Content)
 	if err != nil {
@@ -465,8 +463,9 @@ func (g *Game) submitVote(msg gameMessage) {
 	g.recordAnswer(msg.SentFrom, answer{Answer: v.Candidate})
 }
 
-func (g *Game) recordAnswer(playerId string, a answer) {
+func (g *Game) recordAnswer(peerId string, a answer) {
 	// trust the connection, not the payload, for who answered
+	playerId := g.peerIdToPlayer(peerId).Id
 	a.PlayerId = playerId
 
 	round := g.getRound()
@@ -493,7 +492,6 @@ func (g *Game) recordAnswer(playerId string, a answer) {
 	}
 }
 
-// skip abandons the open question without a result and asks the next one.
 func (g *Game) skip() {
 	g.logger.Info("skipping current question")
 	if round := g.getRound(); round != nil {
@@ -502,7 +500,7 @@ func (g *Game) skip() {
 	g.advanceTurn()
 }
 
-func (g *Game) disconnect(pid string) bool {
+func (g *Game) tryDisconnect(pid string) bool {
 	logger := g.logger.With(slog.String("player_id", pid))
 	logger.Info("player requested disconnect")
 	player, ok := g.players.get(pid)
@@ -539,17 +537,31 @@ func (g *Game) disconnect(pid string) bool {
 		sendRemoveFailed(peer)
 		return false
 	}
-	g.mu.Lock()
-	delete(g.Players, pid)
-	remaining := len(g.Players)
-	g.mu.Unlock()
-	logger.Info("player removed", slog.Int("player_count", remaining))
+	ok = g.players.remove(pid)
+	if !ok {
+		g.logger.Error("failed to remove player", slog.String("player-id", pid))
+	}
 
+	logger.Info("player removed", slog.Int("player_count", g.players.count()))
+	g.removePlayers([]string{pid})
 	sendLeaveConfirmation(peer)
+	// find next owner
+
 	g.emitManyPlayersLeft([]string{pid})
 	return true
 }
 
+func (g *Game) peerIdToPlayer(peerId string) (d PlayerDetails) {
+	players := g.GetPlayers()
+	for _, details := range players {
+		if details.PeerId == peerId {
+			d = details
+			return
+		}
+		continue
+	}
+	return
+}
 func (g *Game) handleIncomingMessage(msg gameMessage) {
 	g.logger.Debug("message received",
 		slog.String("type", string(msg.MessageType)),
@@ -564,13 +576,13 @@ func (g *Game) handleIncomingMessage(msg gameMessage) {
 		g.mu.RLock()
 		owner := g.OwnerId
 		g.mu.RUnlock()
-		if msg.SentFrom != owner {
+		if g.peerIdToPlayer(msg.SentFrom).Id != owner {
 			g.logger.Warn("next turn refused, sender is not owner", slog.String("player_id", msg.SentFrom))
 			return
 		}
 		g.nextQuestion()
 	case MessageTypeGameDisconnect:
-		g.disconnect(msg.SentFrom)
+		g.tryDisconnect(msg.SentFrom)
 	case MessageTypeGameSkip:
 		g.skip()
 	case MessageTypeQuestionComplete:
@@ -625,24 +637,6 @@ func (g *Game) handleEvents(ev gameEvent) {
 	}
 }
 
-// func (g *Game) write() {
-// 	g.logger.Debug("write loop started")
-// 	for {
-// 		select {
-// 		case msg := <-g.Out:
-// 			for _, p := range g.GetPlayers() {
-// 				if msg.Dest == DestNotSender && p.Id == msg.SentFrom {
-// 					continue
-// 				}
-// 				p.send(msg)
-// 			}
-// 		case <-g.ctx.Done():
-// 			g.logger.Debug("write loop exited")
-// 			return
-// 		}
-// 	}
-// }
-
 func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)) *Game {
 	id := uuid.NewString()
 	code, err := generateShortCode()
@@ -671,7 +665,6 @@ func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)
 		OwnerId:      input.OwnerId,
 		Shortcode:    code,
 		timer:        nil,
-		loadOnce:     sync.Once{},
 		In:           inbox,
 		hub:          hub,
 		QuestionSet:  input.Questions,

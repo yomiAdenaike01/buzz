@@ -22,8 +22,19 @@ type Lobby struct {
 	ctx                       context.Context
 }
 
-func (l *Lobby) FindGameById(id string) *game.Game {
-	return l.games.FindById(id)
+type FindLobbyInput struct {
+	Code string
+	Id   string
+}
+
+func (l *Lobby) Find(input FindLobbyInput) *game.Game {
+	if input.Code == "" && input.Id == "" {
+		return nil
+	}
+	if input.Code != "" {
+		return l.games.FindByShortcode(input.Code)
+	}
+	return l.games.FindById(input.Id)
 }
 
 func (l *Lobby) FindGameByShortCode(shortcode string) *game.Game {

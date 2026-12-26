@@ -36,7 +36,7 @@ func loadEnvOrThrow() {
 
 func loadLogger() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelDebug,
+		Level: slog.LevelInfo,
 	})))
 
 }
@@ -67,6 +67,7 @@ func main() {
 
 	m.HandleFunc("POST /create-game", h.NewGame)
 	m.HandleFunc("GET /connect", h.Join)
+	m.HandleFunc("GET /reconnect", h.Reconnect)
 	m.HandleFunc("POST /deck", h.NewDeck)
 	m.HandleFunc("GET /prompts", h.HandleGetPrompts)
 	m.HandleFunc("GET /healthz", h.IsHealthy)

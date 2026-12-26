@@ -15,7 +15,6 @@ import (
 )
 
 type Questions struct {
-	// mu guards ongoingGames: HTTP handlers and Game.Stop (via RemoveGame) touch it concurrently
 	mu           sync.RWMutex
 	logger       *slog.Logger
 	questionsSet []question.Question

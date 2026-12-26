@@ -1,6 +1,6 @@
 module github.com/yomiAdenaike01/buzz-core
 
-go 1.24.2
+go 1.27.5
 
 require (
 	github.com/google/uuid v1.6.0

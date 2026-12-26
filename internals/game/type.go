@@ -6,6 +6,7 @@ type dest = string
 
 const (
 	MessageCannotLeave            messageType = "CANNOT_LEAVE"
+	MessageLatency                messageType = "LATENCY"
 	MessageTypeUserJoined         messageType = "USER_JOINED"
 	MessageGameCreatedSuccess     messageType = "GAME_CREATED_SUCCESS"
 	MessageTypeGameStateChange    messageType = "GAME_STATE_CHANGED"
@@ -30,6 +31,7 @@ const (
 	MessageTypeVoteResult         messageType = "VOTE_RESULT"
 	MessageTypeQuestionResult     messageType = "QUESTION_RESULT"
 	MessageTypeLeave              messageType = "LEAVE"
+	MessageTypeOwnerChange        messageType = "OWNER_CHANGE"
 
 	SentFromGame  sentFrom = "GAME"
 	DestAll       dest     = "*"

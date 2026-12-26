@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"maps"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -35,18 +36,22 @@ func (p *players) count() int {
 	return len(p.store)
 }
 
-type newPlayerInput struct {
+type inputFindOrCreate struct {
 	PeerId   string
 	Name     string
 	PlayerId string
+	DeviceId string
 }
 
-func (p *players) New(input newPlayerInput) (PlayerDetails, error) {
+func (p *players) findOrCreate(input inputFindOrCreate) (PlayerDetails, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	id := input.PlayerId
 
 	for _, details := range p.store {
+		if details.DeviceId == input.DeviceId {
+			return details, nil
+		}
 		if details.Name != input.Name {
 			continue
 		}
@@ -57,9 +62,11 @@ func (p *players) New(input newPlayerInput) (PlayerDetails, error) {
 		id = uuid.NewString()
 	}
 	player := PlayerDetails{
-		Id:     id,
-		Name:   input.Name,
-		PeerId: input.PeerId,
+		Id:       id,
+		Name:     input.Name,
+		PeerId:   input.PeerId,
+		JoinedAt: time.Now(),
+		DeviceId: input.DeviceId,
 	}
 	p.store[id] = player
 	return player, nil

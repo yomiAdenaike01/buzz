@@ -25,6 +25,9 @@ type peer struct {
 	once       sync.Once
 	mu         sync.RWMutex
 	ticker     *time.Ticker
+	pingAt     time.Time
+	pong       chan struct{}
+	deviceId   string
 }
 
 const (
@@ -54,7 +57,11 @@ func (p *peer) write() {
 	defer p.cancel()
 	ticker := p.startTicker()
 	conn.SetPingHandler(func(appData string) error {
-		return conn.SetWriteDeadline(time.Now().Add(WRITE_WAIT))
+		deadline := time.Now().Add(WRITE_WAIT)
+		if err := conn.WriteControl(websocket.PongMessage, nil, deadline); err != nil {
+			return err
+		}
+		return conn.SetWriteDeadline(deadline)
 	})
 
 	for {
@@ -64,10 +71,14 @@ func (p *peer) write() {
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(WRITE_WAIT)); err != nil {
 				return
 			}
+			p.pingAt = time.Now()
 		case <-p.ctx.Done():
 			logger.Debug("context is already cancelled")
 			return
-		case msg := <-p.in:
+		case msg, ok := <-p.in:
+			if !ok {
+				return
+			}
 			if err := conn.WriteJSON(&msg); err != nil {
 				return
 			}
@@ -136,6 +147,10 @@ func (p *peer) close() error {
 			return
 		}
 		p.mu.Lock()
+		if p.pong != nil {
+			close(p.pong)
+			p.pong = nil
+		}
 		if p.out != nil {
 			p.out = nil
 		}
@@ -157,6 +172,9 @@ func (p *peer) read() {
 	logger := p.logger.With(slog.String("pump", "read"))
 	conn.SetReadDeadline(time.Now().Add(PONG_WAIT))
 	conn.SetPongHandler(func(appData string) error {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.pong <- struct{}{}
 		return conn.SetReadDeadline(time.Now().Add(PONG_WAIT))
 	})
 	for {
@@ -170,9 +188,6 @@ func (p *peer) read() {
 			p.cancel()
 			return
 		}
-		if kind == websocket.PongMessage {
-			p.logger.Debug("PONG")
-		}
 		if kind == websocket.CloseMessage {
 			p.cancel()
 			return
@@ -184,6 +199,9 @@ func (p *peer) read() {
 		}
 		msg.SentFrom = p.id
 		select {
+		case <-p.ctx.Done():
+			logger.Error("context already cancelled")
+			return
 		case p.out <- msg:
 		default:
 			logger.Debug("failed to send message to peer")
@@ -193,29 +211,70 @@ func (p *peer) read() {
 
 func (p *peer) waitTillClose() {
 	<-p.ctx.Done()
+	p.out <- gameMessage{
+		MessageType: MessageTypeGameDisconnect,
+		SentFrom:    p.id,
+	}
 	p.logger.Debug("awaited cancellation, closing peer")
 	if err := p.close(); err != nil {
 		p.logger.Error("failed to close peer", slog.Any("err", err))
 	}
 }
 
-func newPeer(hubLogger *slog.Logger, outbox chan gameMessage, ctx context.Context, connection *websocket.Conn) *peer {
+func (p *peer) measureLatency() {
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case _, ok := <-p.pong:
+			if !ok {
+				return
+			}
+			latency := time.Now().Sub(p.pingAt)
+			if latency.Milliseconds() >= 150 {
+				// send a message about the latency
+				if ok := p.sendTo(MessageLatency, map[string]any{
+					"rtt": latency.Milliseconds(),
+				}); !ok {
+					continue
+				}
+			}
+			log.Println("diff", latency.Seconds())
+
+		}
+	}
+
+}
+
+type newPeerInput struct {
+	logger     *slog.Logger
+	outbox     chan gameMessage
+	ctx        context.Context
+	deviceId   string
+	connection *websocket.Conn
+}
+
+func newPeer(input newPeerInput) *peer {
+
 	id := uuid.NewString()
-	logger := hubLogger.With(slog.String("peer-id", id))
-	cancelCtx, cancel := context.WithCancel(ctx)
+	logger := input.logger.With(slog.String("peer-id", id))
+	cancelCtx, cancel := context.WithCancel(input.ctx)
 	p := &peer{
 		logger:     logger,
-		connection: connection,
+		connection: input.connection,
 		cancel:     cancel,
 		ctx:        cancelCtx,
 		mu:         sync.RWMutex{},
 		once:       sync.Once{},
 		id:         id,
-		out:        outbox,
+		out:        input.outbox,
 		in:         make(chan gameMessage, 1025),
+		pong:       make(chan struct{}),
+		deviceId:   input.deviceId,
 	}
 	go p.read()
 	go p.write()
 	go p.waitTillClose()
+	go p.measureLatency()
 	return p
 }

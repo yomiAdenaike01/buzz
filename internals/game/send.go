@@ -1,21 +1,35 @@
 package game
 
 import (
+	"encoding/json"
 	"time"
 )
 
-// Messages for a single player. Messages for many players go through g.emit (see emit.go).
-
 func (g *Game) sendJoinSuccess(playerId string) {
 	msgType := MessageGameCreatedSuccess
+	gameJSON := toGameJSON(g)
 	if playerId != g.OwnerId {
 		msgType = MessageGameConnectSuccess
+
+		rawGameJSON := []byte(toGameJSON(g))
+		gameMap := map[string]any{}
+		if err := json.Unmarshal(rawGameJSON, &gameMap); err != nil {
+			panic(err)
+		}
+		gameMap["current_player_id"] = playerId
+		rawGame, err := json.Marshal(gameMap)
+		if err != nil {
+			panic(err)
+		}
+		gameJSON = string(rawGame)
+
 	}
+
 	g.hub.in <- gameMessage{
 		SentFrom:    SentFromGame,
 		Dest:        g.getPeerId(playerId),
 		MessageType: msgType,
-		Content:     toGameJSON(g),
+		Content:     gameJSON,
 	}
 }
 
