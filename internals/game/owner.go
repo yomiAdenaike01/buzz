@@ -1,6 +1,7 @@
 package game
 
 import (
+	"errors"
 	"log/slog"
 
 	"github.com/yomiAdenaike01/buzz-core/internals/utils"
@@ -10,6 +11,10 @@ type decideOwner struct {
 	existing map[string]PlayerDetails
 	remove   []string
 }
+
+var (
+	errNoPlayersLeft = errors.New("no players left")
+)
 
 func (g *Game) setOwnerAndNotify(playerId string) {
 	g.mu.Lock()
@@ -25,7 +30,7 @@ func (g *Game) setOwnerAndNotify(playerId string) {
 	})
 }
 
-func (n decideOwner) next() string {
+func (n decideOwner) next() (string, error) {
 	logger := slog.Default()
 	removeLen := len(n.remove)
 	removeMap := map[string]struct{}{}
@@ -38,7 +43,7 @@ func (n decideOwner) next() string {
 	if len(n.existing)-removeLen < 2 {
 		// stop the game
 		logger.Error("Must close the game")
-		return ""
+		return "", errNoPlayersLeft
 	}
 	logger.Info("removing queued players between turns", slog.Any("player_ids", n.existing))
 	// decide next owner
@@ -50,6 +55,6 @@ func (n decideOwner) next() string {
 		}
 		continue
 	}
-	return nextOwner
+	return nextOwner, nil
 
 }

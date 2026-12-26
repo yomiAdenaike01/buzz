@@ -33,13 +33,12 @@ type gameEvent struct {
 	turn int
 }
 type Game struct {
-	hub          *hub
-	players      *players
-	logger       *slog.Logger
+	hub          *hub                  `json:"-"`
+	players      *players              `json:"-"`
+	logger       *slog.Logger          `json:"-"`
 	Name         string                `json:"name"`
 	pauseState   *pause                `json:"-"`
 	Id           string                `json:"id"`
-	Players      map[string]*Player    `json:"players"`
 	CurrentRound int                   `json:"current_round"`
 	QuestionSet  []question.Question   `json:"questions"`
 	DateCreated  time.Time             `json:"date_created"`
@@ -54,7 +53,6 @@ type Game struct {
 	round        *Round                `json:"-"`
 	ctx          context.Context       `json:"-"`
 	cancel       context.CancelFunc    `json:"-"`
-	removalQueue map[string]bool       `json:"-"`
 }
 
 const (
@@ -201,8 +199,8 @@ func (g *Game) removePlayers(players []string) {
 		remove:   players,
 		existing: existingPlayers,
 	}
-	newOwner := nextOwner.next()
-	if newOwner == "" {
+	newOwner, err := nextOwner.next()
+	if newOwner == "" && errors.Is(err, errNoPlayersLeft) {
 		// close game
 		return
 	}
@@ -210,7 +208,7 @@ func (g *Game) removePlayers(players []string) {
 	g.emitLeaveConfirmations(players)
 	for _, playerId := range players {
 		g.players.remove(playerId)
-		g.hub.remove(g.getPeerId(playerId))
+		g.hub.remove(g.getPeer(playerId).id)
 	}
 
 }
@@ -395,14 +393,6 @@ func (g *Game) Connect(input BaseNewPlayerInput) PlayerDetails {
 	return player
 }
 
-func (g *Game) getPeerId(playerId string) string {
-	player, ok := g.players.get(playerId)
-	if !ok {
-		return ""
-	}
-	return player.PeerId
-}
-
 func (g *Game) getPeer(playerId string) *peer {
 	player, ok := g.players.get(playerId)
 	if !ok {
@@ -437,7 +427,7 @@ func (g *Game) syncPlayer(playerId string) {
 func (g *Game) answerQuestion(msg gameMessage) {
 	a, err := parseAnswer(msg.Content)
 	if err != nil {
-		g.logger.Warn("invalid answer", slog.String("player_id", msg.SentFrom), slog.Any("error", err))
+		g.logger.Warn("invalid answer", slog.String("peer-id", msg.SentFrom), slog.Any("error", err))
 		return
 	}
 	g.recordAnswer(msg.SentFrom, a)
@@ -446,18 +436,18 @@ func (g *Game) answerQuestion(msg gameMessage) {
 func (g *Game) submitVote(msg gameMessage) {
 	v, err := parseVote(msg.Content)
 	if err != nil {
-		g.logger.Warn("invalid vote", slog.String("player_id", msg.SentFrom), slog.Any("error", err))
+		g.logger.Warn("invalid vote", slog.String("peer-id", msg.SentFrom), slog.Any("error", err))
 		return
 	}
 	if _, ok := g.GetPlayers()[v.Candidate]; !ok {
 		g.logger.Warn("vote for unknown candidate",
-			slog.String("player_id", msg.SentFrom),
+			slog.String("peer-id", msg.SentFrom),
 			slog.String("candidate_id", v.Candidate),
 		)
 		return
 	}
 	g.logger.Debug("vote received",
-		slog.String("player_id", msg.SentFrom),
+		slog.String("peer-id", msg.SentFrom),
 		slog.String("candidate_id", v.Candidate),
 	)
 	g.recordAnswer(msg.SentFrom, answer{Answer: v.Candidate})
@@ -500,22 +490,14 @@ func (g *Game) skip() {
 	g.advanceTurn()
 }
 
-func (g *Game) tryDisconnect(pid string) bool {
-	logger := g.logger.With(slog.String("player_id", pid))
+func (g *Game) tryDisconnect(peerId string) bool {
+	logger := g.logger.With(slog.String("peer-id", peerId))
+	player := g.peerIdToPlayer(peerId)
+
+	pid := player.Id
 	logger.Info("player requested disconnect")
-	player, ok := g.players.get(pid)
-	peer := g.getPeer(player.Id)
-	if !ok {
-		logger.Warn("disconnect ignored, player not in game")
-		return false
-	}
-	// is owner ?
-	if g.OwnerId == pid {
-		logger.Info("disconnect refused, player is owner")
-		sendCannotLeaveOwner(peer)
-		return false
-	}
-	// has current round ?
+	peer := g.hub.getPeer(peerId)
+
 	round := g.getRound()
 	if round == nil {
 		logger.Debug("disconnect ignored, no active round")
@@ -537,17 +519,8 @@ func (g *Game) tryDisconnect(pid string) bool {
 		sendRemoveFailed(peer)
 		return false
 	}
-	ok = g.players.remove(pid)
-	if !ok {
-		g.logger.Error("failed to remove player", slog.String("player-id", pid))
-	}
-
-	logger.Info("player removed", slog.Int("player_count", g.players.count()))
 	g.removePlayers([]string{pid})
-	sendLeaveConfirmation(peer)
-	// find next owner
-
-	g.emitManyPlayersLeft([]string{pid})
+	logger.Info("player removed", slog.Int("player_count", g.players.count()))
 	return true
 }
 
@@ -672,7 +645,6 @@ func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)
 		events:       make(chan gameEvent, 8),
 		ctx:          ctx,
 		cancel:       cancel,
-		removalQueue: make(map[string]bool, 5),
 	}
 
 	logger.Info("game created",
@@ -680,7 +652,6 @@ func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)
 		slog.String("owner_id", input.OwnerId),
 		slog.Int("question_count", len(input.Questions)),
 	)
-	// go g.write()
 	go g.read()
 	return g
 }
