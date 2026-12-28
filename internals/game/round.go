@@ -229,7 +229,11 @@ func (r *Round) queueRemovePlayer(playerId string) bool {
 		kind:  actionKindRemove,
 	})
 }
-
+func (r *Round) activeTurn() activeQuestion {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return *r.active
+}
 func (r *Round) removePlayer(playerId string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()

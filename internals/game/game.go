@@ -207,8 +207,8 @@ func (g *Game) removePlayers(players []string) {
 	g.setOwnerAndNotify(newOwner)
 	g.emitLeaveConfirmations(players)
 	for _, playerId := range players {
-		g.players.remove(playerId)
 		g.hub.remove(g.getPeer(playerId).id)
+		g.players.remove(playerId)
 	}
 
 }
@@ -223,6 +223,7 @@ func (g *Game) nextQuestion() bool {
 	t, ok, betweenTurnChanges := round.nextTurn()
 	if !ok {
 		g.logger.Warn("failed to iterate next turn", slog.Int("turn", round.turnNumber()))
+		return false
 	}
 	playersToRemove, ok := betweenTurnChanges[actionKindRemove]
 	if ok {
@@ -363,8 +364,8 @@ func (g *Game) GetPlayers() map[string]PlayerDetails {
 	return g.players.GetAll()
 }
 
-func (g *Game) Connect(input BaseNewPlayerInput) PlayerDetails {
-	peer := g.hub.subscribe(input.DeviceId, input.Connection)
+func (g *Game) Connect(input BaseNewPlayerInput) (PlayerDetails, bool) {
+	peer, exists := g.hub.subscribe(input.DeviceId, input.Connection)
 	player, err := g.players.findOrCreate(inputFindOrCreate{
 		PeerId:   peer.id,
 		Name:     input.Name,
@@ -373,6 +374,7 @@ func (g *Game) Connect(input BaseNewPlayerInput) PlayerDetails {
 	})
 	if err != nil {
 		g.logger.Error("failed to add new player", slog.Any("err", err))
+		return PlayerDetails{}, false
 	}
 
 	isOwner := player.Id == g.OwnerId
@@ -388,9 +390,9 @@ func (g *Game) Connect(input BaseNewPlayerInput) PlayerDetails {
 		g.emitJoinSuccess(player)
 	}
 
-	g.sendJoinSuccess(player.Id)
+	g.sendJoinSuccess(player.Id, exists)
 	g.syncPlayer(player.Id)
-	return player
+	return player, true
 }
 
 func (g *Game) getPeer(playerId string) *peer {
@@ -407,21 +409,27 @@ func (g *Game) syncPlayer(playerId string) {
 		g.logger.Debug("player sync skipped, no active round", slog.String("player_id", playerId))
 		return
 	}
-	untilRoundEnds := time.Until(round.active.turn.endsAt)
+	peer := g.getPeer(playerId)
+	active := round.activeTurn()
+	if !active.timed {
+		sendCatchUpQuestion(peer, active.turn)
+		return
+	}
+	untilRoundEnds := time.Until(active.turn.endsAt)
 	if untilRoundEnds > time.Second*5 {
 		g.logger.Info("player joined mid-turn, sending catch-up question",
 			slog.String("player_id", playerId),
 			slog.Duration("remaining", untilRoundEnds),
 		)
 		round.addPlayer(playerId)
-		sendCatchUpQuestion(g.getPeer(playerId), round.active.turn)
+		sendCatchUpQuestion(peer, active.turn)
 		return
 	}
 	g.logger.Info("player joined near turn end, waiting for next round",
 		slog.String("player_id", playerId),
 		slog.Duration("remaining", untilRoundEnds),
 	)
-	sendWaitForNextRound(g.getPeer(playerId), untilRoundEnds)
+	sendWaitForNextRound(peer, untilRoundEnds)
 }
 
 func (g *Game) answerQuestion(msg gameMessage) {
@@ -500,17 +508,19 @@ func (g *Game) tryDisconnect(peerId string) bool {
 
 	round := g.getRound()
 	if round == nil {
-		logger.Debug("disconnect ignored, no active round")
+		g.removePlayers([]string{pid})
+		logger.Info("player removed", slog.Int("player_count", g.players.count()))
 		return false
 	}
+	activeTurn := round.activeTurn()
 	// add to queue if voting round or is currently being asked
-	if round.active.turn.askerId == pid || round.active.question.CanVote() {
+	if activeTurn.turn.askerId == pid || activeTurn.question.CanVote() {
 		logger.Info("player is active in current turn, queued for removal",
-			slog.Bool("is_asker", round.active.turn.askerId == pid),
-			slog.Bool("is_vote", round.active.question.CanVote()),
+			slog.Bool("is_asker", activeTurn.turn.askerId == pid),
+			slog.Bool("is_vote", activeTurn.question.CanVote()),
 		)
 		round.queueRemovePlayer(pid)
-		sendCannotLeaveActive(peer, round.active.turn.endsAt)
+		sendCannotLeaveActive(peer, activeTurn.turn.endsAt)
 		return false
 	}
 
@@ -538,9 +548,13 @@ func (g *Game) peerIdToPlayer(peerId string) (d PlayerDetails) {
 func (g *Game) handleIncomingMessage(msg gameMessage) {
 	g.logger.Debug("message received",
 		slog.String("type", string(msg.MessageType)),
-		slog.String("from", msg.SentFrom),
+		slog.String("from peer-id", msg.SentFrom),
 	)
 	switch msg.MessageType {
+	case MessageTypeLostConnection:
+		gm := msg
+		gm.SentFrom = g.peerIdToPlayer(msg.SentFrom).Id
+		g.emit(gm)
 	case MessageTypeAnswerQuestion:
 		g.answerQuestion(msg)
 	case MessageTypeGameStart:

@@ -1,7 +1,6 @@
 package game
 
 import (
-	"errors"
 	"log/slog"
 	"maps"
 	"sync"
@@ -48,14 +47,13 @@ func (p *players) findOrCreate(input inputFindOrCreate) (PlayerDetails, error) {
 	defer p.mu.Unlock()
 	id := input.PlayerId
 
-	for _, details := range p.store {
-		if details.DeviceId == input.DeviceId {
+	for playerId, details := range p.store {
+		if details.DeviceId == input.DeviceId && details.PeerId != input.PeerId {
+			details.PeerId = input.PeerId
+			p.store[playerId] = details
 			return details, nil
 		}
-		if details.Name != input.Name {
-			continue
-		}
-		return PlayerDetails{}, errors.New("duplicate player")
+
 	}
 	if id == "" {
 		slog.Debug("id not set creating player id")

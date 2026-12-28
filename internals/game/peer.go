@@ -14,26 +14,40 @@ import (
 	"github.com/yomiAdenaike01/buzz-core/internals/utils"
 )
 
-type peer struct {
+type newPeerInput struct {
 	logger     *slog.Logger
-	in         chan gameMessage
-	out        chan gameMessage
-	connection *websocket.Conn
-	id         string
-	cancel     context.CancelFunc
+	outbox     chan gameMessage
 	ctx        context.Context
-	once       sync.Once
-	mu         sync.RWMutex
-	ticker     *time.Ticker
-	pingAt     time.Time
-	pong       chan struct{}
 	deviceId   string
+	connection *websocket.Conn
+	disconnect chan<- string
+}
+
+type peer struct {
+	gracePeriod     *time.Timer
+	logger          *slog.Logger
+	in              chan gameMessage
+	out             chan gameMessage
+	connection      *websocket.Conn
+	id              string
+	cancel          context.CancelFunc
+	ctx             context.Context
+	once            sync.Once
+	mu              sync.RWMutex
+	ticker          *time.Ticker
+	pingAt          *time.Time
+	pong            chan struct{}
+	deviceId        string
+	cancelReadWrite context.CancelFunc
+	disconnect      chan<- string
+	disonnectedAt   time.Time
 }
 
 const (
-	WRITE_WAIT  = 10 * time.Second
-	PING_PERIOD = 30 * time.Second
-	PONG_WAIT   = 3 * PING_PERIOD
+	WRITE_WAIT   = 10 * time.Second
+	PING_PERIOD  = 30 * time.Second
+	PONG_WAIT    = 3 * PING_PERIOD
+	GRACE_PERIOD = time.Minute * 2
 )
 
 func (p *peer) startTicker() *time.Ticker {
@@ -47,14 +61,13 @@ func (p *peer) startTicker() *time.Ticker {
 	return ticker
 
 }
-func (p *peer) write() {
-
+func (p *peer) write(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn) {
+	defer conn.Close()
+	defer cancel()
 	logger := p.logger.With(slog.String("pump", "write"))
-	conn := p.getConn()
 	if conn == nil {
 		return
 	}
-	defer p.cancel()
 	ticker := p.startTicker()
 	conn.SetPingHandler(func(appData string) error {
 		deadline := time.Now().Add(WRITE_WAIT)
@@ -71,8 +84,10 @@ func (p *peer) write() {
 			if err := conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(WRITE_WAIT)); err != nil {
 				return
 			}
-			p.pingAt = time.Now()
-		case <-p.ctx.Done():
+			p.mu.Lock()
+			p.pingAt = new(time.Now())
+			p.mu.Unlock()
+		case <-ctx.Done():
 			logger.Debug("context is already cancelled")
 			return
 		case msg, ok := <-p.in:
@@ -85,6 +100,34 @@ func (p *peer) write() {
 		}
 
 	}
+}
+
+func (p *peer) reattach(conn *websocket.Conn) bool {
+	if conn == nil {
+		return false
+	}
+
+	if err := p.ctx.Err(); err != nil {
+		p.logger.Debug("peer already killed")
+		return false
+	}
+
+	p.cancelReadWrite()
+	p.mu.Lock()
+	if p.gracePeriod != nil {
+		p.gracePeriod.Stop()
+		p.gracePeriod = nil
+	}
+	if p.connection != nil {
+		if err := p.connection.Close(); err != nil {
+			p.logger.Error("failed to close connection", slog.Any("err", err))
+		}
+		p.connection = nil
+	}
+	p.mu.Unlock()
+
+	p.attach(conn)
+	return true
 }
 
 func (p *peer) sendTo(msgType messageType, content any) bool {
@@ -101,6 +144,14 @@ func (p *peer) sendTo(msgType messageType, content any) bool {
 }
 func (p *peer) send(msg gameMessage) error {
 	p.logger.Debug("sending message to peer", slog.String("message-type", msg.MessageType))
+
+	if msg.MessageType == MessageTypeBumpTimeout {
+		ok := p.bumpGracePeriod(time.Minute * 2)
+		if !ok {
+			p.cancel()
+		}
+		return nil
+	}
 	timeout, cancel := context.WithTimeout(p.ctx, time.Second*10)
 	defer cancel()
 
@@ -114,7 +165,7 @@ func (p *peer) send(msg gameMessage) error {
 	case p.in <- msg:
 		return nil
 	case <-timeout.Done():
-		p.cancel()
+		p.cancelReadWrite()
 		return errors.New("failed to send message in timeout time")
 	default:
 		// failed to send message ?
@@ -124,14 +175,31 @@ func (p *peer) send(msg gameMessage) error {
 
 func (p *peer) getConn() (conn *websocket.Conn) {
 	p.mu.Lock()
-	conn = p.connection
 	defer p.mu.Unlock()
+	conn = p.connection
 	return
 }
 
 func (p *peer) close() error {
 	var err error
 	p.once.Do(func() {
+		defer func() {
+			if p.disconnect == nil {
+				return
+			}
+
+			disconnectTimer := time.NewTimer(time.Second * 10)
+			select {
+			case p.disconnect <- p.id:
+				p.disconnect = nil
+				p.id = ""
+			case <-disconnectTimer.C:
+				return
+			default:
+				log.Println("failed to disconnect from hub")
+			}
+		}()
+
 		p.cancel()
 		log.Println("closing peer")
 		conn := p.getConn()
@@ -164,11 +232,13 @@ func (p *peer) close() error {
 
 }
 
-func (p *peer) read() {
-	conn := p.getConn()
+func (p *peer) read(ctx context.Context, cancel context.CancelFunc, conn *websocket.Conn) {
 	if conn == nil {
 		return
 	}
+	defer p.connectionLost(conn)
+	defer cancel()
+
 	logger := p.logger.With(slog.String("pump", "read"))
 	conn.SetReadDeadline(time.Now().Add(PONG_WAIT))
 	conn.SetPongHandler(func(appData string) error {
@@ -178,28 +248,27 @@ func (p *peer) read() {
 		return conn.SetReadDeadline(time.Now().Add(PONG_WAIT))
 	})
 	for {
-		if p.ctx.Err() != nil {
+		if ctx.Err() != nil {
 			logger.Error("context already cancelled")
 			return
 		}
 
 		kind, rwMsg, err := conn.ReadMessage()
 		if err != nil {
-			p.cancel()
 			return
+
 		}
-		if kind == websocket.CloseMessage {
-			p.cancel()
-			return
+		if kind != websocket.TextMessage {
+			continue
 		}
 		var msg gameMessage
 		if err := json.Unmarshal(rwMsg, &msg); err != nil {
-			p.cancel()
-			return
+			p.logger.Error("malfored message", slog.Any("message", rwMsg))
+			continue
 		}
 		msg.SentFrom = p.id
 		select {
-		case <-p.ctx.Done():
+		case <-ctx.Done():
 			logger.Error("context already cancelled")
 			return
 		case p.out <- msg:
@@ -211,10 +280,6 @@ func (p *peer) read() {
 
 func (p *peer) waitTillClose() {
 	<-p.ctx.Done()
-	p.out <- gameMessage{
-		MessageType: MessageTypeGameDisconnect,
-		SentFrom:    p.id,
-	}
 	p.logger.Debug("awaited cancellation, closing peer")
 	if err := p.close(); err != nil {
 		p.logger.Error("failed to close peer", slog.Any("err", err))
@@ -230,50 +295,115 @@ func (p *peer) measureLatency() {
 			if !ok {
 				return
 			}
-			latency := time.Now().Sub(p.pingAt)
+			p.mu.Lock()
+			pingAt := p.pingAt
+			p.mu.Unlock()
+			if pingAt == nil {
+				return
+			}
+			latency := time.Since(*pingAt)
 			if latency.Milliseconds() >= 150 {
-				// send a message about the latency
 				if ok := p.sendTo(MessageLatency, map[string]any{
 					"rtt": latency.Milliseconds(),
 				}); !ok {
 					continue
 				}
 			}
-			log.Println("diff", latency.Seconds())
+			p.logger.Debug("rtt-latency", slog.Float64("latency", latency.Seconds()))
 
 		}
 	}
 
 }
 
-type newPeerInput struct {
-	logger     *slog.Logger
-	outbox     chan gameMessage
-	ctx        context.Context
-	deviceId   string
-	connection *websocket.Conn
+func (p *peer) bumpGracePeriod(duration time.Duration) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := p.ctx.Err(); err != nil {
+		return false
+	}
+
+	if p.gracePeriod == nil {
+		return false
+	}
+
+	if !p.gracePeriod.Stop() {
+		return false
+	}
+	p.gracePeriod.Reset(duration)
+	return true
+}
+
+func (p *peer) attach(connection *websocket.Conn) {
+	p.mu.Lock()
+	p.connection = connection
+
+	ctx, cancel := context.WithCancel(p.ctx)
+	p.cancelReadWrite = cancel
+	p.mu.Unlock()
+
+	go p.read(ctx, cancel, connection)
+	go p.write(ctx, cancel, connection)
+}
+
+func (p *peer) connectionLost(conn *websocket.Conn) {
+	p.mu.Lock()
+	if err := p.ctx.Err(); err != nil || p.connection != conn || p.gracePeriod != nil {
+		p.mu.Unlock()
+		return
+	}
+	lostConnMsg := gameMessage{
+		MessageType: MessageTypeLostConnection,
+		Dest:        "*",
+		SentFrom:    p.id,
+		Content: utils.MustJSON(map[string]any{
+			"sent_at":       time.Now(),
+			"disconnect_at": time.Now().Add(GRACE_PERIOD).UnixMilli(),
+		}),
+	}
+	p.gracePeriod = time.AfterFunc(GRACE_PERIOD, func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+
+		if err := p.ctx.Err(); err != nil {
+			return
+		}
+		// after two minutes if the connection hasn't been replaced then drop the peer
+		if p.connection == conn {
+			p.cancel()
+			return
+		}
+
+	})
+	p.mu.Unlock()
+	select {
+	case p.out <- lostConnMsg:
+	case <-p.ctx.Done():
+	}
+
 }
 
 func newPeer(input newPeerInput) *peer {
-
 	id := uuid.NewString()
 	logger := input.logger.With(slog.String("peer-id", id))
 	cancelCtx, cancel := context.WithCancel(input.ctx)
 	p := &peer{
-		logger:     logger,
-		connection: input.connection,
-		cancel:     cancel,
-		ctx:        cancelCtx,
-		mu:         sync.RWMutex{},
-		once:       sync.Once{},
-		id:         id,
-		out:        input.outbox,
-		in:         make(chan gameMessage, 1025),
-		pong:       make(chan struct{}),
-		deviceId:   input.deviceId,
+		gracePeriod:     nil,
+		logger:          logger,
+		connection:      nil,
+		cancel:          cancel,
+		ctx:             cancelCtx,
+		mu:              sync.RWMutex{},
+		once:            sync.Once{},
+		id:              id,
+		out:             input.outbox,
+		in:              make(chan gameMessage, 1025),
+		pong:            make(chan struct{}),
+		deviceId:        input.deviceId,
+		cancelReadWrite: nil,
+		disconnect:      input.disconnect,
 	}
-	go p.read()
-	go p.write()
+	p.attach(input.connection)
 	go p.waitTillClose()
 	go p.measureLatency()
 	return p

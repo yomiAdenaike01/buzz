@@ -5,10 +5,10 @@ import (
 	"time"
 )
 
-func (g *Game) sendJoinSuccess(playerId string) {
+func (g *Game) sendJoinSuccess(playerId string, reconnecting bool) {
 	msgType := MessageGameCreatedSuccess
 	gameJSON := toGameJSON(g)
-	if playerId != g.OwnerId {
+	if playerId != g.OwnerId || reconnecting {
 		msgType = MessageGameConnectSuccess
 
 		rawGameJSON := []byte(toGameJSON(g))

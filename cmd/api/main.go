@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/joho/godotenv"
+	"github.com/yomiAdenaike01/buzz-core/internals/aita"
 	"github.com/yomiAdenaike01/buzz-core/internals/config"
 	"github.com/yomiAdenaike01/buzz-core/internals/handlers"
 	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
@@ -24,6 +25,11 @@ import (
 
 func loadEnvOrThrow() {
 	_, b, _, _ := runtime.Caller(0)
+	wd, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	log.Println("wd->", wd, "b->", b)
 	basePath := filepath.Join(filepath.Dir(b), "..", "..")
 	envPath := filepath.Join(basePath, ".env.local")
 	if err := godotenv.Load(envPath); err != nil {
@@ -36,7 +42,7 @@ func loadEnvOrThrow() {
 
 func loadLogger() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: slog.LevelInfo,
+		Level: slog.LevelDebug,
 	})))
 
 }
@@ -46,6 +52,7 @@ func main() {
 	appConfig := config.NewConfig()
 
 	ctx, cancel := context.WithCancel(context.Background())
+	go aita.Run(ctx, appConfig.OPENROUTER_APIKEY)
 
 	m := http.NewServeMux()
 	port := fmt.Sprintf(":%s", appConfig.PORT)

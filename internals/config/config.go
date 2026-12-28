@@ -13,6 +13,7 @@ type AppConfig struct {
 	DATABASE_URL           string
 	OLLAMA_URL             string
 	EMBED_MODEL            string
+	OPENROUTER_APIKEY      string
 	PORT                   string
 }
 
@@ -43,6 +44,7 @@ func NewConfig() AppConfig {
 		OLLAMA_URL:             envOr("OLLAMA_URL", "http://localhost:55000"),
 		EMBED_MODEL:            envOr("EMBED_MODEL", "nomic-embed-text"),
 		PORT:                   envOr("PORT", "9080"),
+		OPENROUTER_APIKEY:      envOr("OPENROUTER_API_KEY", "NOT_FOUND"),
 	}
 }
 

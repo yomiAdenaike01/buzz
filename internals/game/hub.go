@@ -19,6 +19,7 @@ type hub struct {
 	in          chan gameMessage
 	out         chan gameMessage
 	once        sync.Once
+	disconnect  chan string
 	mu          sync.Mutex
 }
 
@@ -59,13 +60,12 @@ func (h *hub) foward(msg gameMessage) error {
 	if h.ctx.Err() != nil {
 		return h.ctx.Err()
 	}
-	h.mu.Lock()
-	connections := h.connections
-	h.mu.Unlock()
 	if msg.Dest == DestAll || msg.Dest == DestNotSender {
 		return h.broadcast(msg)
 	}
-	peer, ok := connections[msg.Dest]
+	h.mu.Lock()
+	peer, ok := h.connections[msg.Dest]
+	defer h.mu.Unlock()
 	if !ok {
 		return nil
 	}
@@ -78,8 +78,14 @@ func (h *hub) foward(msg gameMessage) error {
 func (h *hub) remove(pid string) bool {
 	h.logger.Debug("removing peer", slog.String("id", pid))
 	h.mu.Lock()
+	if peer, ok := h.connections[pid]; ok {
+		peer.cancel()
+	}
 	delete(h.connections, pid)
 	h.mu.Unlock()
+	h.out <- gameMessage{
+		MessageType: MessageTypePlayerRemoved,
+	}
 	return true
 }
 
@@ -87,8 +93,20 @@ func (h *hub) read() {
 	h.logger.Debug("starting read loop")
 	for {
 		select {
+		case peerid, ok := <-h.disconnect:
+			if !ok {
+				return
+			}
+			if ok := h.remove(peerid); !ok {
+				h.logger.Error("failed to remove peer", slog.String("peer-id", peerid))
+			}
 		case <-h.ctx.Done():
 			return
+		case peerId, ok := <-h.disconnect:
+			if !ok {
+				return
+			}
+			h.remove(peerId)
 		case msg, ok := <-h.in:
 			if !ok {
 				return
@@ -101,20 +119,27 @@ func (h *hub) read() {
 }
 
 func (h *hub) findOrCreatePeer(deviceId string, connection *websocket.Conn) (p *peer, exists bool) {
+	if connection == nil {
+		return nil, false
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, peer := range h.connections {
 		if peer.deviceId != deviceId {
 			continue
 		}
-		p = peer
-		return p, true
+		ok := peer.reattach(connection)
+		if !ok {
+			break
+		}
+		return peer, true
 
 	}
 	if p == nil {
 		p = newPeer(newPeerInput{
 			logger:     h.logger,
 			ctx:        h.ctx,
+			disconnect: h.disconnect,
 			connection: connection,
 			outbox:     h.out,
 			deviceId:   deviceId,
@@ -123,17 +148,18 @@ func (h *hub) findOrCreatePeer(deviceId string, connection *websocket.Conn) (p *
 	}
 	return
 }
-func (h *hub) subscribe(deviceId string, connection *websocket.Conn) *peer {
+func (h *hub) subscribe(deviceId string, connection *websocket.Conn) (*peer, bool) {
 	peer, exists := h.findOrCreatePeer(deviceId, connection)
 	if !exists {
 		h.mu.Lock()
 		h.connections[peer.id] = peer
 		h.mu.Unlock()
 		h.logger.Debug("successfully registered peer", slog.String("peer-id", peer.id))
+		return peer, false
 	}
 
 	h.logger.Debug("reonnected peer", slog.String("peer-id", peer.id))
-	return peer
+	return peer, true
 }
 func (h *hub) destory() bool {
 	h.once.Do(func() {
@@ -189,6 +215,7 @@ func newHub(ctx context.Context, out chan gameMessage) (h *hub) {
 		once:        sync.Once{},
 		in:          make(chan gameMessage, 256),
 		id:          id,
+		disconnect:  make(chan string, 250),
 	}
 
 	go h.read()

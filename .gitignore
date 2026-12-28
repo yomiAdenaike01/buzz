@@ -5,7 +5,16 @@ dist/
 *.exe
 *.test
 *.out
-*.env
+*.env.*
 
 # If you're NOT using vendoring:
 vendor/
+*.mp3
+*.mp4
+*.webm
+**/**/.DS_Store
+
+
+__debug**
+gKJ6odJyXC8.txt
+artifacts/

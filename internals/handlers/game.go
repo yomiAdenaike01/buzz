@@ -114,14 +114,16 @@ func (h *Handlers) Join(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	lobby.Connect(game.BaseNewPlayerInput{
+	_, ok := lobby.Connect(game.BaseNewPlayerInput{
 		Connection: conn,
-		PlayerDetails: game.PlayerDetails{
-			Id:       state.PlayerId,
-			Name:     state.Name,
-			DeviceId: state.DeviceId,
-		},
+		Id:         state.PlayerId,
+		Name:       state.Name,
+		DeviceId:   state.DeviceId,
 	})
+	if !ok {
+		web.Err(w, http.StatusBadRequest, "failed to add new player")
+		return
+	}
 }
 
 func (h *Handlers) NewGame(w http.ResponseWriter, r *http.Request) {
