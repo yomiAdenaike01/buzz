@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -22,13 +23,19 @@ func enhanceStoriesSpeech(ctx context.Context, id string, key string, stories []
 		g.Go(func() error {
 			l := slog.With(slog.String("id", id), slog.String("title", story.Title))
 			l.Debug("requesting enhanced speech")
+			dir := filepath.Dir(story.path)
+			filename := fmt.Sprintf("%s/transcribed-story-%s-%d.mp3", dir, id, index)
+			if stat, err := os.Stat(filename); err == nil && stat != nil && stat.Size() > 0 {
+				l.Debug("file already exists", slog.String("filename", filename))
+				return nil
+			}
 			retries := 4
 			response, err := requestEnhancedSpeech(gctx, story.Contents, key, retries)
 			if response == nil || err != nil {
 				return err
 			}
 			l.Debug("completed transcription")
-			filename := fmt.Sprintf("transcribed-story-%s-%d.mp3", id, index)
+
 			f, err := os.Create(filename)
 			if err != nil {
 				return err

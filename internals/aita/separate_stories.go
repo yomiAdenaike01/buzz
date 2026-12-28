@@ -11,7 +11,20 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+type modelErr struct {
+	Error struct {
+		Message  string `json:"message"`
+		Code     int    `json:"code"`
+		Metadata struct {
+			RemedyHint     string `json:"remedy_hint"`
+			RetryInSeconds int    `json:"retry_after_seconds"`
+		} `json:"metadata"`
+	} `json:"error"`
+}
 
 var storySchema = map[string]any{
 	"type": "json_schema",
@@ -96,6 +109,14 @@ type compileResponse struct {
 	cancel context.CancelFunc
 }
 
+func readError(body io.ReadCloser) (modelErr, error) {
+	var m modelErr
+	if err := json.NewDecoder(body).Decode(&m); err != nil {
+		return m, err
+	}
+	return m, nil
+}
+
 func (c compileResponse) parse(ctx context.Context) (storiesResponse, error) {
 	defer c.cancel()
 	var s storiesResponse
@@ -113,7 +134,7 @@ func (c compileResponse) parse(ctx context.Context) (storiesResponse, error) {
 
 	if c.res.StatusCode != http.StatusOK {
 		code := slog.Int("status-code", c.res.StatusCode)
-		data, err := io.ReadAll(c.res.Body)
+		data, err := readError(c.res.Body)
 		if err != nil {
 			slog.Error("failed to parse res.body failure", code, slog.Any("err", err))
 			return s, err
@@ -148,7 +169,7 @@ func sepStories(ctx context.Context, key string, txt string, retries int) (stori
 	lines := strings.Split(cleaner.Replace(txt), "\n")
 	var b strings.Builder
 	for index, line := range lines {
-		fmt.Fprintf(&b, "%d: %s", index, line)
+		fmt.Fprintf(&b, "%d: %s \n", index, line)
 	}
 	contents := b.String()
 	timeout, cancel := context.WithTimeout(ctx, time.Minute*10)
@@ -178,6 +199,7 @@ func sepStories(ctx context.Context, key string, txt string, retries int) (stori
 		if story.Start < 0 || story.End >= len(lines) || story.End < story.Start || story.Title == "" {
 			continue
 		}
+		story.Id = uuid.NewString()
 		story.Contents = strings.Join(lines[story.Start:story.End+1], " ")
 		s.Stories = append(s.Stories, story)
 
@@ -195,10 +217,12 @@ type chatResponse struct {
 }
 
 type story struct {
+	Id       string `json:"id"`
 	Title    string `json:"title"`
 	Start    int    `json:"start"`
 	End      int    `json:"end"`
 	Contents string `json:"contents"`
+	path     string
 }
 
 type storiesResponse struct {

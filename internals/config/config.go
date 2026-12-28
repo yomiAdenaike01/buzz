@@ -1,11 +1,37 @@
 package config
 
 import (
+	"log/slog"
 	"os"
 	"path/filepath"
 )
 
+type loglevel string
+
+const (
+	DEBUG loglevel = "DEBUG"
+	ERROR loglevel = "ERROR"
+	INFO  loglevel = "INFO"
+)
+
+func (a AppConfig) Sloglevel() slog.Level {
+	sloglvl, ok := map[loglevel]slog.Level{
+		DEBUG: slog.LevelDebug,
+		ERROR: slog.LevelError,
+		INFO:  slog.LevelInfo,
+	}[a.logLevel]
+	if !ok {
+		return slog.LevelDebug
+	}
+	return sloglvl
+}
+
+func (a AppConfig) Loglevel() loglevel {
+	return a.logLevel
+}
+
 type AppConfig struct {
+	logLevel               loglevel
 	CLOUD_FLARE_ACCOUNT_ID string
 	CLOUD_FLARE_AI_MODEL   string
 	CLOUD_FLARE_API_TOKEN  string
@@ -34,8 +60,9 @@ func (a AppConfig) GetConfigDir() *string {
 	return &path
 
 }
-func NewConfig() AppConfig {
+func New() AppConfig {
 	return AppConfig{
+		logLevel:               loglevel(envOr("LOG_LEVEL", "DEBUG")),
 		CLOUD_FLARE_ACCOUNT_ID: os.Getenv("CT_ACCOUNT_ID"),
 		CLOUD_FLARE_AI_MODEL:   os.Getenv("CT_AI_MODEL"),
 		CLOUD_FLARE_API_TOKEN:  os.Getenv("CT_API_TOKEN"),
