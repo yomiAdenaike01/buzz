@@ -52,10 +52,10 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	pipelineartifacts := filepath.Join(wd, "pipeline-artifacts")
-	// go aita.Run(ctx, aita.Config{
-	// 	API_KEY:  appConfig.OPENROUTER_APIKEY,
-	// 	BASE_DIR: pipelineartifacts,
-	// })
+	go aita.Run(ctx, aita.Config{
+		API_KEY:  appConfig.OPENROUTER_APIKEY,
+		BASE_DIR: pipelineartifacts,
+	})
 	artifacts, err := aita.Load(ctx, pipelineartifacts)
 	if err != nil {
 		slog.Error("failed to load aita artifiacts")
