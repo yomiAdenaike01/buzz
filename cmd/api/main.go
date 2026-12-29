@@ -60,6 +60,7 @@ func main() {
 		go aita.Run(ctx, pipelineConfig)
 	}
 	artifacts, err := aita.Load(ctx, pipelineConfig)
+	slog.Debug("loaded artifacts")
 	if err != nil {
 		slog.Error("failed to load aita artifiacts")
 	}

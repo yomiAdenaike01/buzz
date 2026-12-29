@@ -19,6 +19,7 @@ import (
 type r2 struct {
 	token  string
 	bucket string
+	logger *slog.Logger
 }
 
 type listresponse struct {
@@ -65,6 +66,7 @@ func (r *r2) applyDefaultHeaders(req *http.Request) {
 	req.Header.Set("Authorization", "Bearer "+r.token)
 }
 func (r *r2) list(ctx context.Context) (listresponse, error) {
+	r.logger.Debug("fetching bucket")
 	var l listresponse
 	url := fmt.Sprintf("%s/objects", r.bucket)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
@@ -160,6 +162,7 @@ func (c *r2) Upload(ctx context.Context, stories []story) error {
 }
 
 func (r *r2) get(ctx context.Context, key string) ([]byte, error) {
+	r.logger.Debug("fetching", slog.String("key", key))
 	url := fmt.Sprintf("%s/objects/%s", r.bucket, key)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	r.applyDefaultHeaders(req)
@@ -173,8 +176,10 @@ func (r *r2) get(ctx context.Context, key string) ([]byte, error) {
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
 	if res.StatusCode != http.StatusOK {
+		r.logger.Error("failed to fetch", slog.String("key", key))
 		return nil, fmt.Errorf("r2 %s %d: %s", key, res.StatusCode, data)
 	}
+	r.logger.Debug("succesfully fetched", slog.String("key", key))
 	return data, nil
 
 }
@@ -182,6 +187,7 @@ func (r *r2) get(ctx context.Context, key string) ([]byte, error) {
 func newR2Client(token string, accountId string) *r2 {
 	return &r2{
 		token:  token,
+		logger: slog.Default().With(slog.String("client", "r2")),
 		bucket: fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/r2/buckets/processed-stories", accountId),
 	}
 }
