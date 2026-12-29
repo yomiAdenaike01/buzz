@@ -37,7 +37,7 @@ type pipeline struct {
 	dl         *ytdlp.Command
 	ctx        context.Context
 	openrouter *openrouter
-	uploader   *client
+	r2         *r2
 }
 
 func Run(ctx context.Context, config Config) {
@@ -70,7 +70,7 @@ func Run(ctx context.Context, config Config) {
 		ctx:        groupctx,
 		dl:         ytdlp.New().ExtractAudio().NoPlaylist().AudioFormat("mp3").Output(filepath.Join(config.BASE_DIR, "%(id)s", "%(id)s.%(ext)s")).PrintJSON(),
 		openrouter: newOpenrouter(config.OPENROUTER_APIKEY),
-		uploader:   newUploadClient(config.CLOUDFLARE_BEARER_TOKEN, config.CLOUDFLARE_ACCOUNT_ID),
+		r2:         newR2Client(config.CLOUDFLARE_BEARER_TOKEN, config.CLOUDFLARE_ACCOUNT_ID),
 	}
 
 	for _, videoUrl := range batch {
@@ -108,11 +108,23 @@ func (p *pipeline) process(videoUrl string) error {
 	if err := p.enhanceStoriesSpeech(id, stories); err != nil {
 		return err
 	}
-	if err := p.uploader.Upload(p.ctx, stories); err != nil {
+
+	if err := p.upload(id, stories); err != nil {
 		return fmt.Errorf("upload: %w", err)
 	}
 	slog.Info("completed pipeline for entry", slog.String("entry-id", id), slog.Float64("duration(s)", time.Since(start).Seconds()))
 	return nil
+}
+
+func (p *pipeline) upload(id string, stories []story) error {
+	ytIdDir := filepath.Join(p.baseDir, id)
+	if doneFileExists(ytIdDir, UPLOAD_DONE) {
+		return nil
+	}
+	if err := p.r2.Upload(p.ctx, stories); err != nil {
+		return err
+	}
+	return writeDoneFile(ytIdDir, UPLOAD_DONE)
 }
 
 func (p *pipeline) cacheDir(id string) string {

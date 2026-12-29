@@ -51,11 +51,15 @@ func main() {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	pipelineartifacts := filepath.Join(wd, "pipeline-artifacts")
-	go aita.Run(ctx, aita.Config{
+
+	pipelineConfig := aita.Config{
 		AppConfig: appConfig,
 		BASE_DIR:  pipelineartifacts,
-	})
-	artifacts, err := aita.Load(ctx, pipelineartifacts)
+	}
+	if appConfig.ENV == "local" {
+		go aita.Run(ctx, pipelineConfig)
+	}
+	artifacts, err := aita.Load(ctx, pipelineConfig)
 	if err != nil {
 		slog.Error("failed to load aita artifiacts")
 	}
@@ -76,21 +80,6 @@ func main() {
 	})
 
 	h := handlers.New(lobby)
-
-	m.HandleFunc("GET /stories/audio/{id}", func(w http.ResponseWriter, r *http.Request) {
-		audioId := r.PathValue("id")
-		if audioId == "" {
-			web.Err(w, http.StatusNotFound, "")
-			return
-		}
-		for _, a := range artifacts {
-			if a.Id != audioId || a.Mediapath == nil {
-				continue
-			}
-			http.ServeFile(w, r, *a.Mediapath)
-			return
-		}
-	})
 	m.HandleFunc("GET /stories", func(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			web.Err(w, http.StatusNotFound, "")

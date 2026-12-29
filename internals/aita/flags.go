@@ -9,6 +9,7 @@ import (
 const (
 	DOWNLOAD_DONE = "download-done"
 	CHUNKS_DONE   = "chunk-done"
+	UPLOAD_DONE   = "upload-done"
 )
 
 func writeDoneFile(dir string, donefilename string) error {

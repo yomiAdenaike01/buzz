@@ -31,6 +31,7 @@ func (a AppConfig) Loglevel() loglevel {
 }
 
 type AppConfig struct {
+	ENV                     string
 	logLevel                loglevel
 	CLOUDFLARE_ACCOUNT_ID   string
 	CLOUDFLARE_BEARER_TOKEN string
@@ -61,6 +62,7 @@ func (a AppConfig) GetConfigDir() *string {
 }
 func New() AppConfig {
 	return AppConfig{
+		ENV:                     envOr("ENV", "local"),
 		logLevel:                loglevel(envOr("LOG_LEVEL", "DEBUG")),
 		CONFIG_DIR:              os.Getenv("CONFIG_DIR"),
 		DATABASE_URL:            os.Getenv("DATABASE_URL"),

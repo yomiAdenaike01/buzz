@@ -1,62 +1,61 @@
 package aita
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"io/fs"
-	"os"
+	"fmt"
+	"maps"
 	"path/filepath"
-	"strings"
-	"uuid"
+	"slices"
 )
 
 type artifact struct {
 	Id        string  `json:"id"`
 	Contents  string  `json:"contents"`
 	Title     string  `json:"title"`
-	Mediapath *string `json:"-"`
+	Mediapath *string `json:"media_url"`
 }
 
-func Load(ctx context.Context, dir string) ([]artifact, error) {
-	list := make([]artifact, 0, 20)
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-		if dir == path {
-			return nil
-		}
-		if _, err := uuid.Parse(d.Name()); err == nil && d.IsDir() {
-			jsonGlob := path + "/" + "*.json"
-			mp3Glob := path + "/" + "*.mp3"
-
-			jsons, _ := filepath.Glob(jsonGlob)
-
-			mp3s, _ := filepath.Glob(mp3Glob)
-
-			var a artifact
-
-			f, err := os.ReadFile(jsons[0])
-			if err != nil {
-				return err
-			}
-			if err := json.NewDecoder(bytes.NewReader(f)).Decode(&a); err != nil {
-				return err
-			}
-			if len(mp3s) == 0 || len(jsons) == 0 {
-				return fs.SkipDir
-			}
-			a.Mediapath = new(mp3s[0])
-			list = append(list, a)
-			return fs.SkipDir
-
-		}
-		if strings.HasPrefix(d.Name(), ".") {
-			return nil
-		}
-
-		return fs.SkipAll
-	})
+func Load(ctx context.Context, config Config) ([]artifact, error) {
+	r2 := newR2Client(config.CLOUDFLARE_BEARER_TOKEN, config.CLOUDFLARE_ACCOUNT_ID)
+	response, err := r2.list(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return list, nil
+
+	artifactsMap := make(map[string]artifact, len(response.Result))
+	urlsMap := make(map[string]string, len(response.Result))
+
+	for _, result := range response.Result {
+		object, err := r2.get(ctx, result.Key)
+		if err != nil || len(object) == 0 {
+			continue
+		}
+
+		key := filepath.Dir(result.Key)
+
+		switch filepath.Ext(result.Key) {
+		case ".mp3":
+			urlsMap[key] = fmt.Sprintf("https://pub-97d26eb1727b47d1acec04dba43ee670.r2.dev/%s", result.Key)
+		case ".json":
+			var a artifact
+			if err := json.Unmarshal(object, &a); err != nil {
+				continue
+			}
+			artifactsMap[key] = a
+
+		}
+
+	}
+	for key, url := range urlsMap {
+		a, ok := artifactsMap[key]
+		if !ok {
+			continue
+		}
+		a.Mediapath = new(url)
+		delete(artifactsMap, key)
+		artifactsMap[a.Id] = a
+	}
+
+	return slices.Collect(maps.Values(artifactsMap)), nil
 }
