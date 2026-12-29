@@ -21,7 +21,6 @@ type artifact struct {
 func Load(ctx context.Context, dir string) ([]artifact, error) {
 	list := make([]artifact, 0, 20)
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
-
 		if dir == path {
 			return nil
 		}
@@ -41,6 +40,9 @@ func Load(ctx context.Context, dir string) ([]artifact, error) {
 			}
 			if err := json.NewDecoder(bytes.NewReader(f)).Decode(&a); err != nil {
 				return err
+			}
+			if len(mp3s) == 0 || len(jsons) == 0 {
+				return fs.SkipDir
 			}
 			a.Mediapath = new(mp3s[0])
 			list = append(list, a)

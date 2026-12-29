@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/lrstanley/go-ytdlp"
+	"github.com/yomiAdenaike01/buzz-core/internals/config"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -26,8 +27,17 @@ type result struct {
 const BATCH_SIZE = 1
 
 type Config struct {
-	API_KEY  string
+	config.AppConfig
 	BASE_DIR string
+}
+
+type pipeline struct {
+	baseDir    string
+	ffmpegPath string
+	dl         *ytdlp.Command
+	ctx        context.Context
+	openrouter *openrouter
+	uploader   *client
 }
 
 func Run(ctx context.Context, config Config) {
@@ -39,79 +49,37 @@ func Run(ctx context.Context, config Config) {
 	if toolLocations == nil {
 		return
 	}
-	PIPELINE_ARTIFACTS_DIR := config.BASE_DIR + "/"
-	dl := ytdlp.New().ExtractAudio().NoPlaylist().AudioFormat("mp3").Output(PIPELINE_ARTIFACTS_DIR + "%(id)s/" + "%(id)s.%(ext)s").PrintJSON()
 
 	pendingVideos := []string{
 		"https://www.youtube.com/watch?v=gKJ6odJyXC8&t=1s&pp=ygULYWl0YSByZWRkaXQ%3D",
 	}
 	group, groupctx := errgroup.WithContext(baseCtx)
 	group.SetLimit(BATCH_SIZE)
-	timeout, cancel := context.WithTimeout(groupctx, time.Hour*time.Duration(len(pendingVideos)))
-	defer cancel()
 
 	lastIndex := 0
 	nextStart := max(0, lastIndex) * BATCH_SIZE
 	nextEnd := min(len(pendingVideos), nextStart+BATCH_SIZE)
+
 	batch := pendingVideos[nextStart:nextEnd]
+
 	logger.Info("download batch", slog.Any("batch", batch))
-	results, err := dl.Run(timeout, batch...)
-	if err != nil {
-		logger.Error("failed to run downloader", slog.Any("err", err))
-		return
-	}
-	entries, err := results.GetExtractedInfo()
-	if err != nil {
-		return
-	}
-	for _, entry := range entries {
-		entryLogger := logger.With(slog.String("entry-id", entry.ID))
-		dirPath := PIPELINE_ARTIFACTS_DIR + entry.ID
-		out := filepath.Join(dirPath, "/", entry.ID+".txt")
-		stat, err := os.Stat(out)
-		if err != nil {
-			logger.Error("failed to find or check file")
-		}
 
-		audioTracks, err := filepath.Glob(dirPath + "/" + entry.ID + "_chunk_*.mp3")
-		if stat.Size() <= 0 {
-			audioTracks, err = splitAudio(splitAudioInput{
-				ctx:      groupctx,
-				dir:      dirPath + "/",
-				id:       entry.ID,
-				toolPath: toolLocations[FFMPEG],
-				logger:   entryLogger.With(slog.String("process", "split-audio")),
-			})
-		}
+	p := &pipeline{
+		baseDir:    config.BASE_DIR,
+		ffmpegPath: toolLocations[FFMPEG],
+		ctx:        groupctx,
+		dl:         ytdlp.New().ExtractAudio().NoPlaylist().AudioFormat("mp3").Output(filepath.Join(config.BASE_DIR, "%(id)s", "%(id)s.%(ext)s")).PrintJSON(),
+		openrouter: newOpenrouter(config.OPENROUTER_APIKEY),
+		uploader:   newUploadClient(config.CLOUDFLARE_BEARER_TOKEN, config.CLOUDFLARE_ACCOUNT_ID),
+	}
 
-		if err != nil {
-			logger.Error("failed to split audio", slog.String("entry-id", entry.ID), slog.String("dir", dirPath))
-			continue
-		}
-		if len(audioTracks) == 0 {
-			logger.Error("No audio tracks found", slog.String("entry-id", entry.ID), slog.String("dir", dirPath))
-			continue
-		}
+	for _, videoUrl := range batch {
 		group.Go(func() error {
-			processStart := time.Now()
-			stories, err := tracksToStories(groupctx, entry.ID, dirPath, audioTracks, config.API_KEY)
-			if err != nil {
-				return err
-			}
-			storieslist, err := saveStories(entry.ID, PIPELINE_ARTIFACTS_DIR, stories.Stories)
-			if err != nil {
-				logger.Error("failed to save stories", slog.String("entry-id", entry.ID))
-			}
-
-			if err := enhanceStoriesSpeech(groupctx, entry.ID, config.API_KEY, storieslist); err != nil {
-				return err
-			}
-			logger.Info("completed pipeline for entry", slog.String("entry-id", entry.ID), slog.Float64("duration(s)", time.Since(processStart).Seconds()))
-
-			return nil
+			return p.process(videoUrl)
 		})
 	}
-	if err = group.Wait(); err != nil {
+
+	if err := group.Wait(); err != nil {
 		logger.Error("failure in pipeline", slog.Any("err", err))
 	}
 	cancel()
@@ -119,23 +87,53 @@ func Run(ctx context.Context, config Config) {
 
 }
 
-func saveStories(id string, dirPath string, stories []story) ([]story, error) {
-	ref := stories
+func (p *pipeline) process(videoUrl string) error {
+	start := time.Now()
+	id, err := p.download(videoUrl, 3)
+	if err != nil {
+		return fmt.Errorf("download: %w", err)
+	}
+	tracks, err := p.splitChunks(id)
+	if err != nil {
+		return fmt.Errorf("split chunks: %w", err)
+	}
+	separated, err := p.tracksToStories(id, tracks)
+	if err != nil {
+		return fmt.Errorf("tracks to stories: %w", err)
+	}
+	stories, err := p.saveStories(id, separated.Stories)
+	if err != nil {
+		return fmt.Errorf("save stories: %w", err)
+	}
+	if err := p.enhanceStoriesSpeech(id, stories); err != nil {
+		return err
+	}
+	if err := p.uploader.Upload(p.ctx, stories); err != nil {
+		return fmt.Errorf("upload: %w", err)
+	}
+	slog.Info("completed pipeline for entry", slog.String("entry-id", id), slog.Float64("duration(s)", time.Since(start).Seconds()))
+	return nil
+}
+
+func (p *pipeline) cacheDir(id string) string {
+	return filepath.Join(p.baseDir, id, "cache")
+}
+
+func (p *pipeline) saveStories(id string, stories []story) ([]story, error) {
 	storiesWithPaths := stories[:0]
-	for index, story := range ref {
+	for index, story := range stories {
 		data, err := json.Marshal(story)
 		if err != nil {
 			return nil, err
 		}
-		dir := filepath.Join(dirPath, "/", story.Id)
+		dir := filepath.Join(p.baseDir, story.Id)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return nil, err
 		}
-		storypath := fmt.Sprintf("%s/%s-story-%d.json", dir, id, index)
-		if err := os.WriteFile(storypath, data, 0o644); err != nil {
+		story.path = filepath.Join(dir, fmt.Sprintf("%s-story-%d.json", id, index))
+		if err := os.WriteFile(story.path, data, 0o644); err != nil {
 			return nil, err
 		}
-		story.path = storypath
 		storiesWithPaths = append(storiesWithPaths, story)
 	}
 

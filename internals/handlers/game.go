@@ -13,7 +13,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/yomiAdenaike01/buzz-core/internals/game"
-	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
 	"github.com/yomiAdenaike01/buzz-core/internals/services"
 	"github.com/yomiAdenaike01/buzz-core/internals/store"
 	"github.com/yomiAdenaike01/buzz-core/internals/web"
@@ -29,16 +28,12 @@ type ConnectState struct {
 }
 
 type Handlers struct {
-	lobby               *services.Lobby
-	deckService         *services.DeckService
-	notificationClient  *serviceClients.NotificationClient
-	notificationChannel chan serviceClients.NotificationContent
+	lobby *services.Lobby
 }
 
-func New(lobby *services.Lobby, deckService *services.DeckService) *Handlers {
+func New(lobby *services.Lobby) *Handlers {
 	return &Handlers{
-		lobby:       lobby,
-		deckService: deckService,
+		lobby: lobby,
 	}
 }
 
@@ -56,32 +51,6 @@ func getQueryStateParam(urlValues url.Values) (ConnectState, error) {
 	return connectPayload, nil
 }
 
-func (h *Handlers) NewDeck(w http.ResponseWriter, r *http.Request) {
-	var req services.CreateDeckRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10)).Decode(&req); err != nil {
-		web.Err(w, http.StatusBadRequest, "invalid JSON body")
-		return
-	}
-
-	result, err := h.deckService.CreateDeck(r.Context(), req)
-	switch {
-	case errors.Is(err, services.ErrInvalidDeckRequest):
-		web.Err(w, http.StatusBadRequest, err.Error())
-		return
-	case errors.Is(err, services.ErrBankNotIndexed):
-		web.Err(w, http.StatusServiceUnavailable, err.Error())
-		return
-	case err != nil:
-		log.Printf("[handlers.NewDeck] failed err=%v", err)
-		web.Err(w, http.StatusInternalServerError, "failed to create deck")
-		return
-	}
-	log.Printf("[handlers.NewDeck] deck=%s cached=%t similarity=%.3f", result.DeckId, result.Cached, result.Similarity)
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(result); err != nil {
-		log.Printf("[handlers.NewDeck] failed to write response err=%v", err)
-	}
-}
 func (h *Handlers) Join(w http.ResponseWriter, r *http.Request) {
 	stateQuery := r.URL.Query().Get("state")
 	state, err := getQueryStateParam(r.URL.Query())

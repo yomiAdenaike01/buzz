@@ -1,30 +1,16 @@
 package aita
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
-
-type modelErr struct {
-	Error struct {
-		Message  string `json:"message"`
-		Code     int    `json:"code"`
-		Metadata struct {
-			RemedyHint     string `json:"remedy_hint"`
-			RetryInSeconds int    `json:"retry_after_seconds"`
-		} `json:"metadata"`
-	} `json:"error"`
-}
 
 var storySchema = map[string]any{
 	"type": "json_schema",
@@ -70,141 +56,84 @@ var cleaner = strings.NewReplacer("<|speaker:0|>", "",
 	"\n", " ",
 	". ", ".\n", "? ", "?\n", "! ", "!\n")
 
-func separateRequest(ctx context.Context, key string, contents string) (compileResponse, error) {
-	slog.Debug("sending compile request")
-	var c compileResponse
-	timeout, cancel := context.WithTimeout(ctx, time.Minute*10)
-	payload := map[string]any{
+func parseStories(data []byte) (storiesResponse, error) {
+	var s storiesResponse
+	var response chatResponse
+	if err := json.Unmarshal(data, &response); err != nil {
+		return s, err
+	}
+	if len(response.Choices) == 0 {
+		return s, errors.New("choices were empty")
+	}
+	if err := json.Unmarshal([]byte(response.Choices[0].Message.Content), &s); err != nil {
+		return s, err
+	}
+	if len(s.Stories) == 0 {
+		return s, errors.New("no stories found")
+	}
+	return s, nil
+}
+
+func (o *openrouter) separateRequest(ctx context.Context, cacheDir string, contents string) (storiesResponse, error) {
+	var s storiesResponse
+	body, err := json.Marshal(map[string]any{
 		"model": "z-ai/glm-5.3:free",
 		"messages": []map[string]string{
 			{"role": "system", "content": splitPrompt},
 			{"role": "user", "content": contents},
 		},
 		"response_format": storySchema,
-	}
-	d, err := json.Marshal(payload)
+	})
 	if err != nil {
-		cancel()
-		return c, err
+		return s, err
 	}
-	req, err := http.NewRequestWithContext(timeout, "POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(d))
-	if err != nil {
-		cancel()
-		return c, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-
-	res, err := http.DefaultClient.Do(req)
-	slog.Debug("completed compile request")
-	c.res = res
-	c.err = err
-	c.cancel = cancel
-	return c, nil
-}
-
-type compileResponse struct {
-	res    *http.Response
-	err    error
-	cancel context.CancelFunc
-}
-
-func readError(body io.ReadCloser) (modelErr, error) {
-	var m modelErr
-	if err := json.NewDecoder(body).Decode(&m); err != nil {
-		return m, err
-	}
-	return m, nil
-}
-
-func (c compileResponse) parse(ctx context.Context) (storiesResponse, error) {
-	defer c.cancel()
-	var s storiesResponse
-	if ctx.Err() != nil {
-		return s, ctx.Err()
-	}
-	if c.err != nil {
-		slog.Debug("failed to compile text", slog.Int("status-code", c.res.StatusCode))
-		if c.res.Body != nil {
-			c.res.Body.Close()
-		}
-		return s, c.err
-	}
-	defer c.res.Body.Close()
-
-	if c.res.StatusCode != http.StatusOK {
-		code := slog.Int("status-code", c.res.StatusCode)
-		data, err := readError(c.res.Body)
+	data, err := cached(cacheDir, body, func() ([]byte, error) {
+		data, err := o.send(ctx, openrouterRequest{
+			path:        "/chat/completions",
+			contentType: "application/json",
+			body:        body,
+			timeout:     time.Minute * 10,
+		})
 		if err != nil {
-			slog.Error("failed to parse res.body failure", code, slog.Any("err", err))
-			return s, err
+			return nil, err
 		}
-		slog.Error("failed to parse res.body", code, slog.Any("err", data))
-		if c.res.StatusCode == http.StatusTooManyRequests {
-			return s, TOO_MANY_REQUESTS
+		if _, err := parseStories(data); err != nil {
+			return nil, err
 		}
-
-		return s, errors.New("failed to parse")
-	}
-
-	var response chatResponse
-	if err := json.NewDecoder(c.res.Body).Decode(&response); err != nil {
+		return data, nil
+	})
+	if err != nil {
 		return s, err
 	}
-	var stories storiesResponse
-	if response.Choices == nil {
-		return s, errors.New("choices were empty")
-	}
-	if err := json.Unmarshal([]byte(response.Choices[0].Message.Content), &stories); err != nil {
-		return s, err
-	}
-	return stories, nil
-
+	return parseStories(data)
 }
 
-func sepStories(ctx context.Context, key string, txt string, retries int) (storiesResponse, error) {
-	slog.Debug("compiling")
-	var s storiesResponse
+func (o *openrouter) splitIntoStories(ctx context.Context, cacheDir string, txt string) (storiesResponse, error) {
+	slog.Debug("separating stories")
 
 	lines := strings.Split(cleaner.Replace(txt), "\n")
 	var b strings.Builder
 	for index, line := range lines {
 		fmt.Fprintf(&b, "%d: %s \n", index, line)
 	}
-	contents := b.String()
-	timeout, cancel := context.WithTimeout(ctx, time.Minute*10)
-	defer cancel()
-	res, err := separateRequest(timeout, key, contents)
+	s, err := o.separateRequest(ctx, cacheDir, b.String())
 	if err != nil {
-		slog.Error("failed to send compile request", slog.Any("err", err))
+		slog.Error("failed to separate stories", slog.Any("err", err))
 		return s, err
 	}
-	s, err = res.parse(ctx)
-	if err != nil {
-		slog.Error("failed to parse response", slog.Any("err", err))
-		if errors.Is(err, TOO_MANY_REQUESTS) && retries+1 <= 3 {
-			slog.Debug("too many requests waiting", slog.Int("retries-left", 3-retries))
-			select {
-			case <-time.After(time.Minute * 2):
-				return sepStories(ctx, key, txt, retries+1)
-			case <-ctx.Done():
-				return s, err
-			}
-		}
-		return s, err
-	}
+
 	all := s.Stories
 	s.Stories = s.Stories[:0]
 	for _, story := range all {
 		if story.Start < 0 || story.End >= len(lines) || story.End < story.Start || story.Title == "" {
 			continue
 		}
-		story.Id = uuid.NewString()
 		story.Contents = strings.Join(lines[story.Start:story.End+1], " ")
+		story.Id = uuid.NewSHA1(uuid.NameSpaceOID, []byte(story.Contents)).String()
 		s.Stories = append(s.Stories, story)
 
 	}
-	slog.Debug("completed summary compilation")
+	slog.Debug("completed separating stories", slog.Int("count", len(s.Stories)))
 	return s, nil
 }
 

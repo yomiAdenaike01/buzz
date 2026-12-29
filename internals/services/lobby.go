@@ -8,18 +8,16 @@ import (
 
 	"github.com/yomiAdenaike01/buzz-core/internals/game"
 	"github.com/yomiAdenaike01/buzz-core/internals/question"
-	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
 	"github.com/yomiAdenaike01/buzz-core/internals/store"
 )
 
 type Lobby struct {
-	questions                 *store.Questions
-	decks                     *store.Decks
-	games                     *store.Games
-	notificationServiceClient *serviceClients.NotificationClient
-	notificationChannel       chan map[string]string
-	sw                        sync.Mutex
-	ctx                       context.Context
+	questions           *store.Questions
+	decks               *store.Decks
+	games               *store.Games
+	notificationChannel chan map[string]string
+	sw                  sync.Mutex
+	ctx                 context.Context
 }
 
 type FindLobbyInput struct {

@@ -8,22 +8,20 @@ import (
 	"io"
 	"log/slog"
 	"mime/multipart"
-	"net/http"
 	"os"
 	"time"
 )
 
-func speechToText(ctx context.Context, job job, key string) (result, error) {
+func (o *openrouter) speechToText(ctx context.Context, job job) (result, error) {
 	r := result{}
 	slog.Debug("starting job", slog.String("job", job.path), slog.Int("index", job.index))
 	path := job.path
-	timeout, cancel := context.WithTimeout(ctx, time.Minute*10)
-	defer cancel()
 	buffer := new(bytes.Buffer)
 	f, err := os.Open(path)
 	if err != nil {
 		return r, err
 	}
+	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
 		return r, err
@@ -46,25 +44,20 @@ func speechToText(ctx context.Context, job job, key string) (result, error) {
 	if err := mw.Close(); err != nil {
 		return r, err
 	}
-	req, err := http.NewRequestWithContext(timeout, "POST", "https://openrouter.ai/api/v1/audio/transcriptions", buffer)
-	if err != nil {
-		return r, err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
 	slog.Debug("awaitng response from transcription service")
-	res, err := http.DefaultClient.Do(req)
-	if res == nil {
+	data, err := o.send(ctx, openrouterRequest{
+		path:        "/audio/transcriptions",
+		contentType: mw.FormDataContentType(),
+		body:        buffer.Bytes(),
+		timeout:     time.Minute * 10,
+	})
+	if err != nil {
 		return r, err
 	}
-	if err != nil {
-		return r, res.Body.Close()
-	}
-	defer res.Body.Close()
 	var response struct {
 		Text string `json:"text"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&response); err != nil {
+	if err := json.Unmarshal(data, &response); err != nil {
 		return r, err
 	}
 	return result{

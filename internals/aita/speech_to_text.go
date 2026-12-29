@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,44 +15,35 @@ import (
 )
 
 // get all file paths, transcribe each and merge into stories
-func tracksToStories(ctx context.Context, id string, dirPath string, filePaths []string, key string) (storiesResponse, error) {
+func (p *pipeline) tracksToStories(id string, filePaths []string) (storiesResponse, error) {
 	var s storiesResponse
-	var existing string
-	slog.Debug("starting transcription", slog.Any("paths", filePaths))
-	transcriptionTxt := dirPath + "/" + id + ".txt"
+	transcriptionTxt := filepath.Join(p.baseDir, id, id+".txt")
 
-	stat, err := os.Stat(transcriptionTxt)
-	if err != nil {
+	existing, err := os.ReadFile(transcriptionTxt)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return s, err
 	}
-	if stat.Size() > 0 {
-		data, err := os.ReadFile(transcriptionTxt)
-		if err != nil {
-			return s, err
-		}
-		slog.Debug("stories already saved as txt, separating")
-		existing = string(data)
-	}
-	timeout, cancel := context.WithTimeout(ctx, time.Duration(time.Minute*time.Duration(10*len(filePaths))))
 	if len(existing) > 0 {
-		defer cancel()
-		return sepStories(timeout, key, existing, 1)
+		slog.Debug("stories already saved as txt, separating")
+		return p.openrouter.splitIntoStories(p.ctx, p.cacheDir(id), string(existing))
 	}
-	defer cancel()
 	if len(filePaths) == 0 {
 		return s, errors.New("no files found")
 	}
+	slog.Debug("starting transcription", slog.Any("paths", filePaths))
+	timeout, cancel := context.WithTimeout(p.ctx, time.Duration(time.Minute*time.Duration(10*len(filePaths))))
+	defer cancel()
 	results := make([]result, len(filePaths))
 
 	g, gctx := errgroup.WithContext(timeout)
 	g.SetLimit(3)
 	for index, file := range filePaths {
 		g.Go(func() error {
-			result, err := speechToText(gctx, job{
+			result, err := p.openrouter.speechToText(gctx, job{
 				path:  file,
 				index: index,
 				id:    uuid.NewString(),
-			}, key)
+			})
 			if err != nil {
 				return err
 			}
@@ -77,10 +69,5 @@ func tracksToStories(ctx context.Context, id string, dirPath string, filePaths [
 		return s, err
 	}
 
-	stories, err := sepStories(timeout, key, builder.String(), 1)
-	if err != nil {
-		return s, err
-	}
-	builder.Reset()
-	return stories, nil
+	return p.openrouter.splitIntoStories(p.ctx, p.cacheDir(id), builder.String())
 }

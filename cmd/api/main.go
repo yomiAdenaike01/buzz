@@ -17,7 +17,6 @@ import (
 	"github.com/yomiAdenaike01/buzz-core/internals/aita"
 	"github.com/yomiAdenaike01/buzz-core/internals/config"
 	"github.com/yomiAdenaike01/buzz-core/internals/handlers"
-	serviceClients "github.com/yomiAdenaike01/buzz-core/internals/service-clients"
 	"github.com/yomiAdenaike01/buzz-core/internals/services"
 	"github.com/yomiAdenaike01/buzz-core/internals/store"
 	"github.com/yomiAdenaike01/buzz-core/internals/web"
@@ -53,8 +52,8 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	pipelineartifacts := filepath.Join(wd, "pipeline-artifacts")
 	go aita.Run(ctx, aita.Config{
-		API_KEY:  appConfig.OPENROUTER_APIKEY,
-		BASE_DIR: pipelineartifacts,
+		AppConfig: appConfig,
+		BASE_DIR:  pipelineartifacts,
 	})
 	artifacts, err := aita.Load(ctx, pipelineartifacts)
 	if err != nil {
@@ -70,14 +69,13 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to set up store err=%v", err)
 	}
-	clients := serviceClients.New(appConfig, questions)
 	lobby := services.NewLobby(ctx, services.NewLobbyInput{
 		Questions: questions,
 		Games:     games,
 		Decks:     decks,
 	})
 
-	h := handlers.New(lobby, services.NewDecks(decks, clients.Embed))
+	h := handlers.New(lobby)
 
 	m.HandleFunc("GET /stories/audio/{id}", func(w http.ResponseWriter, r *http.Request) {
 		audioId := r.PathValue("id")
@@ -110,7 +108,6 @@ func main() {
 	m.HandleFunc("POST /create-game", h.NewGame)
 	m.HandleFunc("GET /connect", h.Join)
 	m.HandleFunc("GET /reconnect", h.Reconnect)
-	m.HandleFunc("POST /deck", h.NewDeck)
 	m.HandleFunc("GET /prompts", h.HandleGetPrompts)
 	m.HandleFunc("GET /healthz", h.IsHealthy)
 
