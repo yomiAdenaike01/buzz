@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ type artifact struct {
 }
 
 func Load(ctx context.Context, config Config) ([]artifact, error) {
+	slog.Debug("loading stored artifacts")
 	r2 := newR2Client(config.CLOUDFLARE_BEARER_TOKEN, config.CLOUDFLARE_ACCOUNT_ID)
 	response, err := r2.list(ctx)
 	if err != nil {
@@ -56,6 +58,6 @@ func Load(ctx context.Context, config Config) ([]artifact, error) {
 		delete(artifactsMap, key)
 		artifactsMap[a.Id] = a
 	}
-
+	slog.Debug("loaded stored artifacts", slog.Int("loaded items", len(artifactsMap)))
 	return slices.Collect(maps.Values(artifactsMap)), nil
 }
