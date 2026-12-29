@@ -29,10 +29,6 @@ func Load(ctx context.Context, config Config) ([]artifact, error) {
 	urlsMap := make(map[string]string, len(response.Result))
 
 	for _, result := range response.Result {
-		object, err := r2.get(ctx, result.Key)
-		if err != nil || len(object) == 0 {
-			continue
-		}
 
 		key := filepath.Dir(result.Key)
 
@@ -40,6 +36,11 @@ func Load(ctx context.Context, config Config) ([]artifact, error) {
 		case ".mp3":
 			urlsMap[key] = fmt.Sprintf("https://pub-97d26eb1727b47d1acec04dba43ee670.r2.dev/%s", result.Key)
 		case ".json":
+			object, err := r2.get(ctx, result.Key)
+			if err != nil || len(object) == 0 {
+				continue
+			}
+
 			var a artifact
 			if err := json.Unmarshal(object, &a); err != nil {
 				continue
