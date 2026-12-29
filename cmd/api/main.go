@@ -66,6 +66,11 @@ func main() {
 		slog.Debug("loaded artifacts", slog.Int("count", len(artifacts)))
 	}
 
+	if artifacts == nil {
+		slog.Error("failed to load aita artifacts they're null")
+
+	}
+
 	m := http.NewServeMux()
 	port := fmt.Sprintf(":%s", appConfig.PORT)
 
