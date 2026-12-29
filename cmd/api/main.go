@@ -60,9 +60,10 @@ func main() {
 		go aita.Run(ctx, pipelineConfig)
 	}
 	artifacts, err := aita.Load(ctx, pipelineConfig)
-	slog.Debug("loaded artifacts")
 	if err != nil {
-		slog.Error("failed to load aita artifiacts")
+		slog.Error("failed to load aita artifacts", slog.Any("err", err))
+	} else {
+		slog.Debug("loaded artifacts", slog.Int("count", len(artifacts)))
 	}
 
 	m := http.NewServeMux()
