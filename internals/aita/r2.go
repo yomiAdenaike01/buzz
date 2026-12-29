@@ -68,7 +68,7 @@ func (r *r2) applyDefaultHeaders(req *http.Request) {
 func (r *r2) list(ctx context.Context) (listresponse, error) {
 	r.logger.Debug("fetching bucket")
 	var l listresponse
-	url := fmt.Sprintf("%s/objects", r.bucket)
+	url := fmt.Sprintf("%s/objects?per_page=1000", r.bucket)
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return l, err
