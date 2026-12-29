@@ -1,9 +1,13 @@
 package config
 
 import (
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"github.com/joho/godotenv"
 )
 
 type loglevel string
@@ -60,8 +64,31 @@ func (a AppConfig) GetConfigDir() *string {
 	return &path
 
 }
-func New() AppConfig {
-	return AppConfig{
+
+func loadEnvOrThrow() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		panic(err)
+	}
+	envPath := filepath.Join(wd, ".env.local")
+	if err := godotenv.Load(envPath); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			slog.Info("no .env file found, using environment variables", slog.String("path", envPath))
+			return wd
+		}
+	}
+	return wd
+}
+
+func loadLogger(lvl slog.Level) {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+		Level: lvl,
+	})))
+
+}
+func New() (string, AppConfig) {
+	wd := loadEnvOrThrow()
+	cfg := AppConfig{
 		ENV:                     envOr("ENV", "local"),
 		logLevel:                loglevel(envOr("LOG_LEVEL", "DEBUG")),
 		CONFIG_DIR:              os.Getenv("CONFIG_DIR"),
@@ -73,6 +100,8 @@ func New() AppConfig {
 		CLOUDFLARE_BEARER_TOKEN: envOr("CLOUDFLARE_BEARER_TOKEN", "NOT_FOUND"),
 		OPENROUTER_APIKEY:       envOr("OPENROUTER_API_KEY", "NOT_FOUND"),
 	}
+	loadLogger(cfg.Sloglevel())
+	return wd, cfg
 }
 
 func envOr(key, fallback string) string {

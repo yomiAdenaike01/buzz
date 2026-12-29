@@ -3,17 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
 	"log"
 	"log/slog"
 	"net/http"
-	"os"
 	"path/filepath"
 	"time"
 
-	"github.com/joho/godotenv"
 	"github.com/yomiAdenaike01/buzz-core/internals/aita"
 	"github.com/yomiAdenaike01/buzz-core/internals/config"
 	"github.com/yomiAdenaike01/buzz-core/internals/handlers"
@@ -22,31 +18,8 @@ import (
 	"github.com/yomiAdenaike01/buzz-core/internals/web"
 )
 
-func loadEnvOrThrow() string {
-	wd, err := os.Getwd()
-	if err != nil {
-		panic(err)
-	}
-	envPath := filepath.Join(wd, ".env.local")
-	if err := godotenv.Load(envPath); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			slog.Info("no .env file found, using environment variables", slog.String("path", envPath))
-			return wd
-		}
-	}
-	return wd
-}
-
-func loadLogger(lvl slog.Level) {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: lvl,
-	})))
-
-}
 func main() {
-	wd := loadEnvOrThrow()
-	appConfig := config.New()
-	loadLogger(appConfig.Sloglevel())
+	wd, appConfig := config.New()
 	slog.Default().Debug("set log level", slog.String("level", string(appConfig.Loglevel())))
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -55,9 +28,6 @@ func main() {
 	pipelineConfig := aita.Config{
 		AppConfig: appConfig,
 		BASE_DIR:  pipelineartifacts,
-	}
-	if appConfig.ENV == "local" {
-		go aita.Run(ctx, pipelineConfig)
 	}
 	artifacts, err := aita.Load(ctx, pipelineConfig)
 	if err != nil {

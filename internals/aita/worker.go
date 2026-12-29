@@ -51,7 +51,8 @@ func Run(ctx context.Context, config Config) {
 	}
 
 	pendingVideos := []string{
-		"https://www.youtube.com/watch?v=gKJ6odJyXC8&t=1s&pp=ygULYWl0YSByZWRkaXQ%3D",
+		"https://www.youtube.com/watch?v=m7FLVv2LN04&list=PLsfrDILu-T6OP0UrbeHVC4U_JXg_glk9J",
+		"https://www.youtube.com/watch?v=0nsutjHKziw",
 	}
 	group, groupctx := errgroup.WithContext(baseCtx)
 	group.SetLimit(BATCH_SIZE)
