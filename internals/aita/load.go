@@ -7,7 +7,7 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-func Load(ctx context.Context, db *sqlx.DB) (stories []story, err error) {
+func Load(ctx context.Context, db *sqlx.DB) (stories []serviceStory, err error) {
 	var dbStories []dbStory
 	err = db.SelectContext(ctx, &dbStories, `
 		SELECT 
@@ -22,7 +22,6 @@ func Load(ctx context.Context, db *sqlx.DB) (stories []story, err error) {
 	if err != nil {
 		return nil, err
 	}
-	var f []story
-	err = json.Unmarshal(data, &f)
+	err = json.Unmarshal(data, &stories)
 	return
 }

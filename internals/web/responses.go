@@ -16,7 +16,6 @@ func Ok(w http.ResponseWriter, response map[string]any) {
 
 func JSON(w http.ResponseWriter, response any) {
 	w.Header().Add("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
 	respond(w, response)
 }
 
@@ -30,4 +29,5 @@ func respond(w http.ResponseWriter, response any) {
 		panic(err)
 	}
 	w.Write(d)
+	w.WriteHeader(http.StatusOK)
 }

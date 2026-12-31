@@ -169,5 +169,12 @@ type dbStory struct {
 	Id        string  `db:"id"`
 	Contents  string  `db:"contents"`
 	Title     string  `db:"title"`
-	Mediapath *string `db:"media_url"`
+	Mediapath *string `db:"media_url" json:"media_url"`
+}
+
+type serviceStory struct {
+	Id       string  `json:"id" db:"id"`
+	Title    string  `json:"title" db:"title"`
+	Contents string  `json:"contents" db:"contents"`
+	MediaUrl *string `json:"media_url" db:"media_url"`
 }
