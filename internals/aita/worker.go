@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/lrstanley/go-ytdlp"
 	"github.com/yomiAdenaike01/buzz-core/internals/config"
 	"golang.org/x/sync/errgroup"
@@ -24,7 +25,9 @@ type result struct {
 	job
 }
 
-const BATCH_SIZE = 1
+const (
+	BATCH_SIZE = 3
+)
 
 type Config struct {
 	config.AppConfig
@@ -38,9 +41,11 @@ type pipeline struct {
 	ctx        context.Context
 	openrouter *openrouter
 	r2         *r2
+	db         *sqlx.DB
+	logger     *slog.Logger
 }
 
-func Run(ctx context.Context, config Config) {
+func Run(ctx context.Context, config Config, db *sqlx.DB) {
 	start := time.Now()
 	baseCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -51,6 +56,7 @@ func Run(ctx context.Context, config Config) {
 	}
 
 	pendingVideos := []string{
+		"https://www.youtube.com/watch?v=gKJ6odJyXC8",
 		"https://www.youtube.com/watch?v=m7FLVv2LN04&list=PLsfrDILu-T6OP0UrbeHVC4U_JXg_glk9J",
 		"https://www.youtube.com/watch?v=0nsutjHKziw",
 	}
@@ -69,13 +75,20 @@ func Run(ctx context.Context, config Config) {
 		baseDir:    config.BASE_DIR,
 		ffmpegPath: toolLocations[FFMPEG],
 		ctx:        groupctx,
+		logger:     logger,
+		db:         db,
 		dl:         ytdlp.New().ExtractAudio().NoPlaylist().AudioFormat("mp3").Output(filepath.Join(config.BASE_DIR, "%(id)s", "%(id)s.%(ext)s")).PrintJSON(),
 		openrouter: newOpenrouter(config.OPENROUTER_APIKEY),
-		r2:         newR2Client(config.CLOUDFLARE_BEARER_TOKEN, config.CLOUDFLARE_ACCOUNT_ID),
+		r2: newR2Client(r2Config{
+			bearer:    config.CLOUDFLARE_BEARER_TOKEN,
+			accountId: config.CLOUDFLARE_ACCOUNT_ID,
+			publicUrl: config.CLOUDFLARE_R2_URL,
+		}),
 	}
 
 	for _, videoUrl := range batch {
 		group.Go(func() error {
+			logger.Info("started processing", slog.String("url", videoUrl))
 			return p.process(videoUrl)
 		})
 	}
@@ -102,37 +115,45 @@ func (p *pipeline) process(videoUrl string) error {
 	if err != nil {
 		return fmt.Errorf("tracks to stories: %w", err)
 	}
-	stories, err := p.saveStories(id, separated.Stories)
+	stories, err := p.cacheStories(id, separated.Stories)
 	if err != nil {
 		return fmt.Errorf("save stories: %w", err)
 	}
 	if err := p.enhanceStoriesSpeech(id, stories); err != nil {
 		return err
 	}
-
-	if err := p.upload(id, stories); err != nil {
+	urls, err := p.upload(id, stories)
+	if err != nil {
 		return fmt.Errorf("upload: %w", err)
 	}
+	if err := p.save(toInsDbStories(id, urls, stories)); err != nil {
+		return fmt.Errorf("failed to save stories %w", err)
+	}
 	slog.Info("completed pipeline for entry", slog.String("entry-id", id), slog.Float64("duration(s)", time.Since(start).Seconds()))
+
 	return nil
 }
 
-func (p *pipeline) upload(id string, stories []story) error {
+func (p *pipeline) upload(id string, stories []story) ([]string, error) {
 	ytIdDir := filepath.Join(p.baseDir, id)
 	if doneFileExists(ytIdDir, UPLOAD_DONE) {
-		return nil
+		return nil, nil
 	}
-	if err := p.r2.Upload(p.ctx, stories); err != nil {
-		return err
+	urls, err := p.r2.Upload(p.ctx, stories)
+	if err != nil {
+		return nil, err
 	}
-	return writeDoneFile(ytIdDir, UPLOAD_DONE)
+	if err = writeDoneFile(ytIdDir, UPLOAD_DONE); err != nil {
+		return nil, err
+	}
+	return urls, nil
 }
 
 func (p *pipeline) cacheDir(id string) string {
 	return filepath.Join(p.baseDir, id, "cache")
 }
 
-func (p *pipeline) saveStories(id string, stories []story) ([]story, error) {
+func (p *pipeline) cacheStories(id string, stories []story) ([]story, error) {
 	storiesWithPaths := stories[:0]
 	for index, story := range stories {
 		data, err := json.Marshal(story)

@@ -18,3 +18,4 @@ vendor/
 __debug**
 gKJ6odJyXC8.txt
 pipeline-artifacts/
+*.db*

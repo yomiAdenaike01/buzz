@@ -165,16 +165,15 @@ func (h *hub) destory() bool {
 	h.once.Do(func() {
 		timeout, cancel := context.WithTimeout(context.Background(), time.Second*30)
 		defer cancel()
-		h.mu.Lock()
-		defer h.mu.Unlock()
 		group, _ := errgroup.WithContext(timeout)
 		errors := sync.Map{}
 		group.SetLimit(20)
-		for _, peer := range h.connections {
+		h.mu.Lock()
+		peers := h.connections
+		h.connections = map[string]*peer{}
+		h.mu.Unlock()
+		for _, peer := range peers {
 			group.Go(func() error {
-				defer func() {
-					delete(h.connections, peer.id)
-				}()
 				if err := peer.close(); err != nil {
 					errors.Store(peer.id, err)
 				}

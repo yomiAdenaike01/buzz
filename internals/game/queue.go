@@ -36,8 +36,7 @@ func (l *pendingQueue[T]) evict() (evicted pendingActionsResult[T]) {
 		return nil
 	}
 	evicted = pendingActionsResult[T]{}
-	kept := l.pending[:0]
-	for _, pa := range kept {
+	for _, pa := range l.pending {
 		if _, ok := evicted[pa.kind]; !ok {
 			evicted[pa.kind] = []T{pa.value}
 			continue
@@ -49,8 +48,8 @@ func (l *pendingQueue[T]) evict() (evicted pendingActionsResult[T]) {
 	return
 }
 
-func newPendingQueue[T comparable]() pendingQueue[T] {
-	return pendingQueue[T]{
+func newPendingQueue[T comparable]() *pendingQueue[T] {
+	return new(pendingQueue[T]{
 		pending: []pendingAction[T]{},
-	}
+	})
 }

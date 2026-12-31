@@ -154,6 +154,20 @@ type story struct {
 	path     string
 }
 
+type insertDbStory struct {
+	story
+	ContentsUrl string `json:"contents_url"`
+	MediaUrl    string `json:"media_url"`
+	VideoId     string `json:"video_id"`
+}
+
 type storiesResponse struct {
 	Stories []story `json:"stories"`
+}
+
+type dbStory struct {
+	Id        string  `db:"id"`
+	Contents  string  `db:"contents"`
+	Title     string  `db:"title"`
+	Mediapath *string `db:"media_url"`
 }

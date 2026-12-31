@@ -14,8 +14,9 @@ func Ok(w http.ResponseWriter, response map[string]any) {
 	respond(w, response)
 }
 
-func JSON(w http.ResponseWriter, response map[string]any) {
+func JSON(w http.ResponseWriter, response any) {
 	w.Header().Add("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
 	respond(w, response)
 }
 
@@ -23,7 +24,7 @@ func JSON(w http.ResponseWriter, response map[string]any) {
 //		w.WriteHeader(statusCode)
 //		writeJSON(w, response)
 //	}
-func respond(w http.ResponseWriter, response map[string]any) {
+func respond(w http.ResponseWriter, response any) {
 	d, err := json.Marshal(response)
 	if err != nil {
 		panic(err)

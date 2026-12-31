@@ -167,9 +167,6 @@ func (p *peer) send(msg gameMessage) error {
 	case <-timeout.Done():
 		p.cancelReadWrite()
 		return errors.New("failed to send message in timeout time")
-	default:
-		// failed to send message ?
-		return nil
 	}
 }
 
@@ -188,40 +185,28 @@ func (p *peer) close() error {
 				return
 			}
 
-			disconnectTimer := time.NewTimer(time.Second * 10)
 			select {
 			case p.disconnect <- p.id:
-				p.disconnect = nil
-				p.id = ""
-			case <-disconnectTimer.C:
-				return
 			default:
 				log.Println("failed to disconnect from hub")
 			}
 		}()
 
 		p.cancel()
-		log.Println("closing peer")
+		p.logger.Info("closing peer")
 		conn := p.getConn()
 		if conn == nil {
-			return
+			p.logger.Error("connection is already closed", slog.Any("err", err))
+
 		}
 		if err = p.connection.WriteControl(websocket.CloseMessage, nil, time.Now().Add(WRITE_WAIT)); err != nil {
 			p.logger.Error("failed to write close message", slog.Any("err", err))
-			return
 		}
 		if err = conn.Close(); err != nil {
 			p.logger.Error("failed to close connection", slog.Any("err", err))
-			return
 		}
 		p.mu.Lock()
-		if p.pong != nil {
-			close(p.pong)
-			p.pong = nil
-		}
-		if p.out != nil {
-			p.out = nil
-		}
+
 		if p.ticker != nil {
 			p.ticker.Stop()
 			p.ticker = nil
@@ -242,9 +227,11 @@ func (p *peer) read(ctx context.Context, cancel context.CancelFunc, conn *websoc
 	logger := p.logger.With(slog.String("pump", "read"))
 	conn.SetReadDeadline(time.Now().Add(PONG_WAIT))
 	conn.SetPongHandler(func(appData string) error {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.pong <- struct{}{}
+		select {
+		case p.pong <- struct{}{}:
+		default:
+		}
+
 		return conn.SetReadDeadline(time.Now().Add(PONG_WAIT))
 	})
 	for {
@@ -299,7 +286,7 @@ func (p *peer) measureLatency() {
 			pingAt := p.pingAt
 			p.mu.Unlock()
 			if pingAt == nil {
-				return
+				continue
 			}
 			latency := time.Since(*pingAt)
 			if latency.Milliseconds() >= 150 {
@@ -398,7 +385,7 @@ func newPeer(input newPeerInput) *peer {
 		id:              id,
 		out:             input.outbox,
 		in:              make(chan gameMessage, 1025),
-		pong:            make(chan struct{}),
+		pong:            make(chan struct{}, 1),
 		deviceId:        input.deviceId,
 		cancelReadWrite: nil,
 		disconnect:      input.disconnect,

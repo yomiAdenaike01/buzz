@@ -63,7 +63,7 @@ type Round struct {
 	turnIndex         int
 	duration          time.Duration
 	active            *activeQuestion
-	leaveQueue        pendingQueue[string]
+	leaveQueue        *pendingQueue[string]
 	ctx               context.Context
 }
 
@@ -85,13 +85,9 @@ func (r *Round) consolidateQueues() (evicted pendingActionsResult[string]) {
 	r.mu.Lock()
 	evicted = r.leaveQueue.evict()
 	r.mu.Unlock()
-	removeActions, ok := evicted[actionKindRemove]
+	_, ok := evicted[actionKindRemove]
 	if len(evicted) == 0 || len(evicted[actionKindRemove]) == 0 || !ok {
 		return
-	}
-
-	for _, playerId := range removeActions {
-		r.removePlayer(playerId)
 	}
 	return
 }

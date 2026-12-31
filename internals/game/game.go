@@ -53,6 +53,7 @@ type Game struct {
 	round        *Round                `json:"-"`
 	ctx          context.Context       `json:"-"`
 	cancel       context.CancelFunc    `json:"-"`
+	once         sync.Once             `json:"-"`
 }
 
 const (
@@ -78,34 +79,37 @@ type GamePayload struct {
 }
 
 func (g *Game) Stop() error {
-	g.logger.Info("stopping game")
-
-	g.mu.Lock()
-	if g.Status == constants.GAMESTATUS_ENDED {
+	g.once.Do(func() {
+		g.logger.Info("stopping game")
+		g.mu.Lock()
+		if g.Status == constants.GAMESTATUS_ENDED {
+			g.mu.Unlock()
+			g.logger.Debug("stop ignored, game already ended")
+			return
+		}
+		g.Status = constants.GAMESTATUS_ENDED
+		if g.timer != nil {
+			g.timer.Stop()
+		}
+		g.timer = nil
+		g.round = nil
+		g.QuestionSet = nil
+		players := g.players
+		g.players = nil
 		g.mu.Unlock()
-		g.logger.Debug("stop ignored, game already ended")
-		return nil
-	}
-	g.Status = constants.GAMESTATUS_ENDED
-	if g.timer != nil {
-		g.timer.Stop()
-	}
-	g.timer = nil
-	g.round = nil
-	g.QuestionSet = nil
-	players := g.players
-	g.players = nil
-	g.mu.Unlock()
+		if g.cancel != nil {
+			g.cancel()
+		}
+		g.logger.Info("disconnecting players", slog.Int("player_count", players.count()))
+		// sever all connections
+		if ok := g.hub.destory(); !ok {
+			g.logger.Error("failed to destroy hub")
+		}
 
-	g.cancel()
-	g.logger.Info("disconnecting players", slog.Int("player_count", players.count()))
-	// sever all connections
-	if ok := g.hub.destory(); !ok {
-		g.logger.Error("failed to destroy hub")
-	}
-
-	g.logger.Info("game stopped")
+		g.logger.Info("game stopped")
+	})
 	return nil
+
 }
 
 type playersState struct {
@@ -193,19 +197,26 @@ func (g *Game) onQuestionTimeout() {
 	g.advanceTurnAfterCountdown()
 }
 
-func (g *Game) removePlayers(players []string) {
+func (g *Game) removePlayersOrEnd(players []string) {
 	existingPlayers := g.GetPlayers()
 	nextOwner := decideOwner{
 		remove:   players,
 		existing: existingPlayers,
 	}
 	newOwner, err := nextOwner.next()
-	if newOwner == "" && errors.Is(err, errNoPlayersLeft) {
-		// close game
+
+	g.emitLeaveConfirmations(players)
+
+	if len(newOwner) > 0 {
+		g.setOwnerAndNotify(newOwner)
+	} else if errors.Is(err, errNoPlayersLeft) {
+		g.cancel()
 		return
 	}
-	g.setOwnerAndNotify(newOwner)
-	g.emitLeaveConfirmations(players)
+	r := g.getRound()
+	for _, playerId := range players {
+		r.removePlayer(playerId)
+	}
 	for _, playerId := range players {
 		g.hub.remove(g.getPeer(playerId).id)
 		g.players.remove(playerId)
@@ -227,7 +238,7 @@ func (g *Game) nextQuestion() bool {
 	}
 	playersToRemove, ok := betweenTurnChanges[actionKindRemove]
 	if ok {
-		g.removePlayers(playersToRemove)
+		g.removePlayersOrEnd(playersToRemove)
 	}
 
 	g.logger.Info("asking question",
@@ -361,6 +372,12 @@ func (g *Game) setGameStatus(status constants.GAME_STATUS) {
 }
 
 func (g *Game) GetPlayers() map[string]PlayerDetails {
+	g.mu.Lock()
+	if g.players == nil {
+		g.mu.Unlock()
+		return nil
+	}
+	g.mu.Unlock()
 	return g.players.GetAll()
 }
 
@@ -508,7 +525,7 @@ func (g *Game) tryDisconnect(peerId string) bool {
 
 	round := g.getRound()
 	if round == nil {
-		g.removePlayers([]string{pid})
+		g.removePlayersOrEnd([]string{pid})
 		logger.Info("player removed", slog.Int("player_count", g.players.count()))
 		return false
 	}
@@ -529,7 +546,7 @@ func (g *Game) tryDisconnect(peerId string) bool {
 		sendRemoveFailed(peer)
 		return false
 	}
-	g.removePlayers([]string{pid})
+	g.removePlayersOrEnd([]string{pid})
 	logger.Info("player removed", slog.Int("player_count", g.players.count()))
 	return true
 }
@@ -582,6 +599,7 @@ func (g *Game) handleIncomingMessage(msg gameMessage) {
 		g.pause(msg.Content)
 	case MessageResumeGame:
 		g.resume(msg.Content)
+		return
 	default:
 		g.logger.Warn("unhandled message type",
 			slog.String("type", string(msg.MessageType)),
@@ -659,6 +677,7 @@ func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)
 		events:       make(chan gameEvent, 8),
 		ctx:          ctx,
 		cancel:       cancel,
+		once:         sync.Once{},
 	}
 
 	logger.Info("game created",
@@ -667,5 +686,9 @@ func New(ctx context.Context, input NewGameInput, onStopGame func(gameId string)
 		slog.Int("question_count", len(input.Questions)),
 	)
 	go g.read()
+	go func() {
+		<-g.ctx.Done()
+		g.Stop()
+	}()
 	return g
 }

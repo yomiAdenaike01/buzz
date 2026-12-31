@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
-	"path/filepath"
 	"time"
 
 	"github.com/yomiAdenaike01/buzz-core/internals/aita"
@@ -19,27 +17,10 @@ import (
 )
 
 func main() {
-	wd, appConfig := config.New()
-	slog.Default().Debug("set log level", slog.String("level", string(appConfig.Loglevel())))
-
 	ctx, cancel := context.WithCancel(context.Background())
-	pipelineartifacts := filepath.Join(wd, "pipeline-artifacts")
-
-	pipelineConfig := aita.Config{
-		AppConfig: appConfig,
-		BASE_DIR:  pipelineartifacts,
-	}
-	artifacts, err := aita.Load(ctx, pipelineConfig)
-	if err != nil {
-		slog.Error("failed to load aita artifacts", slog.Any("err", err))
-	} else {
-		slog.Debug("loaded artifacts", slog.Int("count", len(artifacts)))
-	}
-
-	if artifacts == nil {
-		slog.Error("failed to load aita artifacts they're null")
-
-	}
+	db := store.NewDb(ctx)
+	_, appConfig := config.New()
+	slog.Default().Debug("set log level", slog.String("level", string(appConfig.Loglevel())))
 
 	m := http.NewServeMux()
 	port := fmt.Sprintf(":%s", appConfig.PORT)
@@ -62,14 +43,12 @@ func main() {
 			web.Err(w, http.StatusNotFound, "")
 			return
 		}
-		data, err := json.Marshal(artifacts)
+		stories, err := aita.Load(r.Context(), db)
 		if err != nil {
 			web.Err(w, http.StatusInternalServerError, "")
 			return
 		}
-		w.Header().Add("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write(data)
+		web.JSON(w, stories)
 	})
 	m.HandleFunc("POST /create-game", h.NewGame)
 	m.HandleFunc("GET /connect", h.Join)

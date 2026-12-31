@@ -44,6 +44,7 @@ type AppConfig struct {
 	OLLAMA_URL              string
 	EMBED_MODEL             string
 	OPENROUTER_APIKEY       string
+	CLOUDFLARE_R2_URL       string
 	PORT                    string
 }
 
@@ -99,6 +100,7 @@ func New() (string, AppConfig) {
 		CLOUDFLARE_ACCOUNT_ID:   envOr("CLOUDFLARE_ACCOUNT_ID", "NOT_FOUND"),
 		CLOUDFLARE_BEARER_TOKEN: envOr("CLOUDFLARE_BEARER_TOKEN", "NOT_FOUND"),
 		OPENROUTER_APIKEY:       envOr("OPENROUTER_API_KEY", "NOT_FOUND"),
+		CLOUDFLARE_R2_URL:       envOr("CLOUDFLARE_R2_URL", "NOT_FOUND"),
 	}
 	loadLogger(cfg.Sloglevel())
 	return wd, cfg

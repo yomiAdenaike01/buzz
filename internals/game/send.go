@@ -25,7 +25,7 @@ func (g *Game) sendJoinSuccess(playerId string, reconnecting bool) {
 
 	}
 
-	g.hub.in <- gameMessage{
+	g.out <- gameMessage{
 		SentFrom:    SentFromGame,
 		Dest:        g.getPeer(playerId).id,
 		MessageType: msgType,
