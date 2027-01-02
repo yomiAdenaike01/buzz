@@ -22,6 +22,14 @@ func NewDb(ctx context.Context) *sqlx.DB {
 			date_created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_story_id ON processed_stories(id);
-	`)
+		CREATE TABLE IF NOT EXISTS cache (
+			pk INTEGER PRIMARY KEY,
+			video_id TEXT NOT NULL,
+			request TEXT NOT NULL,
+			response BLOB NOT NULL,
+		);
+		CREATE INDEX IF NOT EXISTS idx_cache_entry_id ON cache(video_id);
+	`,
+	)
 	return db
 }

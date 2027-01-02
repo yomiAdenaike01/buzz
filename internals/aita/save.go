@@ -1,75 +1,76 @@
 package aita
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
-	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
-
-	"github.com/yomiAdenaike01/buzz-core/internals/utils"
 )
 
-func toInsDbStories(videoId string, urls []string, stories []story) []insertDbStory {
-	inserts := make(map[string]insertDbStory, len(stories))
-	for _, url := range urls {
-		storyId := filepath.Base(filepath.Join(url, ".."))
-		ext := filepath.Ext(url)
-		isJson := ext == ".json"
-		isMp3 := ext == ".mp3"
-		idx := slices.IndexFunc(stories, func(story story) bool {
-			return story.Id == storyId
-		})
-		if idx < 0 {
-			continue
-		}
-		a, ok := inserts[storyId]
-		if !ok {
-			ins := insertDbStory{
-				story:   stories[idx],
-				VideoId: videoId,
-			}
-			if isJson {
-				ins.ContentsUrl = url
-			}
-			if isMp3 {
-				ins.MediaUrl = url
-			}
-
-			inserts[storyId] = ins
-			continue
-		}
-		if isJson {
-			a.ContentsUrl = url
-		}
-		if isMp3 {
-			a.MediaUrl = url
-		}
-		inserts[storyId] = a
-
-	}
-	return slices.Collect(maps.Values(inserts))
+type IndexEntry struct {
+	story
+	ContentsUrl string `json:"contents_url"`
+	MediaUrl    string `json:"media_url"`
 }
 
-func (p *pipeline) save(inss []insertDbStory) error {
-	if len(inss) == 0 {
-		return fmt.Errorf("failed to save stories, they are empty")
+func (p *pipeline) mergeIndex(ctx context.Context, stories []IndexEntry) error {
+	p.logger.Debug("merging index")
+	entries, err := p.bucket.getIndexContents(ctx)
+	if err != nil {
+		return err
 	}
-	p.logger.Debug("storing stories", slog.Int("stories-len", len(inss)))
-	pks := make([]int, 0, len(inss))
-	return p.db.SelectContext(p.ctx, &pks, `
-	INSERT INTO processed_stories(title, contents, contents_url, media_url, video_id, id) 
-		SELECT 
-			value ->> 'title',
-			value ->> 'contents',
-			value ->> 'contents_url',
-			value ->> 'media_url',
-			value ->> 'video_id',
-			value ->> 'id'
-		FROM json_each(?)  
-		WHERE true
-		ON CONFLICT(id) 
-		DO NOTHING
-		RETURNING pk
-		`, utils.MustJSON(inss))
+	if len(entries) == 0 {
+		entries = make([]IndexEntry, 0, len(stories))
+	}
+	complete := make(map[string]IndexEntry, len(entries)+len(stories))
+	allEntries := append(entries, stories...)
+	for _, e := range allEntries {
+		complete[e.Id] = e
+	}
+	data, err := json.Marshal(slices.Collect(maps.Values(complete)))
+	if err != nil {
+		return err
+	}
+	p.logger.Debug("updating index")
+	_, err = p.bucket.putIndex(ctx, data)
+	return err
+}
+
+type urlType struct {
+	Json string
+	Mp3  string
+}
+
+func toIndexEntries(urls []string, stories []story) ([]IndexEntry, error) {
+	urlsMap := make(map[string]urlType, len(urls))
+	indexEntries := make([]IndexEntry, 0, len(urls))
+	if len(urls) != (len(stories) * 2) {
+		return nil, fmt.Errorf("failed to build index")
+	}
+	for _, u := range urls {
+		storyId := filepath.Base(filepath.Join(u, "../"))
+		ext := filepath.Ext(u)
+		entry, _ := urlsMap[storyId]
+		if ext == ".json" {
+			entry.Json = u
+		}
+		if ext == ".mp3" {
+			entry.Mp3 = u
+		}
+		urlsMap[storyId] = entry
+	}
+	for _, st := range stories {
+		var indexentry IndexEntry
+		entry, ok := urlsMap[st.Id]
+		if !ok {
+			continue
+		}
+		indexentry.story = st
+		indexentry.ContentsUrl = entry.Json
+		indexentry.MediaUrl = entry.Mp3
+		indexEntries = append(indexEntries, indexentry)
+	}
+	return indexEntries, nil
 }

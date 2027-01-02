@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/yomiAdenaike01/buzz-core/internals/aita"
 	"github.com/yomiAdenaike01/buzz-core/internals/config"
 	"github.com/yomiAdenaike01/buzz-core/internals/handlers"
+	"github.com/yomiAdenaike01/buzz-core/internals/r2"
 	"github.com/yomiAdenaike01/buzz-core/internals/services"
 	"github.com/yomiAdenaike01/buzz-core/internals/store"
 	"github.com/yomiAdenaike01/buzz-core/internals/web"
@@ -18,7 +18,6 @@ import (
 
 func main() {
 	ctx, cancel := context.WithCancel(context.Background())
-	db := store.NewDb(ctx)
 	_, appConfig := config.New()
 	slog.Default().Debug("set log level", slog.String("level", string(appConfig.Loglevel())))
 
@@ -37,18 +36,25 @@ func main() {
 		Decks:     decks,
 	})
 
+	client := r2.New("processed-stories", r2.Config{
+		Bearer:    appConfig.CLOUDFLARE_BEARER_TOKEN,
+		PublicUrl: appConfig.CLOUDFLARE_R2_URL,
+		AccountId: appConfig.CLOUDFLARE_ACCOUNT_ID,
+	})
+
 	h := handlers.New(lobby)
 	m.HandleFunc("GET /stories", func(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			web.Err(w, http.StatusNotFound, "")
 			return
 		}
-		stories, err := aita.Load(r.Context(), db)
+		url := client.Url("stories/index.json")
+		req, err := http.NewRequestWithContext(r.Context(), "GET", url, nil)
 		if err != nil {
-			web.Err(w, http.StatusInternalServerError, "")
+			web.Err(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		web.JSON(w, stories)
+		http.Redirect(w, req, url, http.StatusTemporaryRedirect)
 	})
 	m.HandleFunc("POST /create-game", h.NewGame)
 	m.HandleFunc("GET /connect", h.Join)

@@ -83,9 +83,14 @@ func (h *hub) remove(pid string) bool {
 	}
 	delete(h.connections, pid)
 	h.mu.Unlock()
-	h.out <- gameMessage{
+	select {
+	case h.out <- gameMessage{
 		MessageType: MessageTypePlayerRemoved,
+	}:
+	default:
+		return false
 	}
+
 	return true
 }
 
