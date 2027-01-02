@@ -54,7 +54,7 @@ func main() {
 			web.Err(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		http.Redirect(w, req, url, http.StatusTemporaryRedirect)
+		http.Redirect(w, req, url, http.StatusPermanentRedirect)
 	})
 	m.HandleFunc("POST /create-game", h.NewGame)
 	m.HandleFunc("GET /connect", h.Join)
