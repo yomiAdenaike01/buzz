@@ -159,6 +159,7 @@ func (h *Handlers) Reconnect(w http.ResponseWriter, r *http.Request) {
 	deviceId := query.Get("deviceId")
 	if code == "" && gameId == "" {
 		web.Err(w, http.StatusBadRequest, "required properties are missing")
+		return
 	}
 	if playerId == "" || !slices.Contains([]string{"owner", "player"}, playerType) {
 		web.Err(w, http.StatusBadRequest, "required properties are missing")

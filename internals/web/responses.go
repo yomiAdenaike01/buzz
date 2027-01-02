@@ -29,5 +29,4 @@ func respond(w http.ResponseWriter, response any) {
 		panic(err)
 	}
 	w.Write(d)
-	w.WriteHeader(http.StatusOK)
 }
